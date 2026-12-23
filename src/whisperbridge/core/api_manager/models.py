@@ -68,10 +68,11 @@ class ModelManager:
             else:
                 self._models_cache.pop(provider, None)
 
-    def cache_models_if_client_matches(self, provider: str, models: List[str], client) -> bool:
+    def cache_models_if_client_matches(self, provider: str, models: List[str], client) -> None:
         """
         Store a model list only while `client` is still the provider's active client.
 
+        The client of a key that is only being tried out never is, so its list is not stored.
         The registry lookup and the mutation happen under one lock, so a
         concurrent reinitialize() cannot interleave between them and let an
         outdated result poison the reset cache.
@@ -80,15 +81,10 @@ class ModelManager:
             provider: Provider identifier (e.g., "openai", "google").
             models: List of model names to cache.
             client: The client instance that produced the result.
-
-        Returns:
-            True when cached, False when credentials changed mid-request.
         """
         with self._cache_lock:
-            if self._providers.get_client(provider) is not client:
-                return False
-            self._models_cache[provider] = models
-            return True
+            if self._providers.get_client(provider) is client:
+                self._models_cache[provider] = models
 
     def _get_exclude_terms(self, provider: APIProvider) -> Optional[List[str]]:
         if provider == APIProvider.OPENAI:
@@ -291,16 +287,7 @@ class ModelManager:
             logger.debug(f"All available DEEPL models from API: {all_models}")
             models = all_models or [get_deepl_identifier()]
 
-        # Cache the result for successful API calls (except temp API key usage),
-        # but only while the request still belongs to the current credentials
-        # (a concurrent reinitialize must not let an old result poison the cache).
-        # Avoid caching empty lists unless it's DeepL.
-        if source != ModelSource.API_TEMP_KEY:
-            if models or provider == APIProvider.DEEPL:
-                if not self.cache_models_if_client_matches(provider.value, models, client):
-                    logger.debug(
-                        f"Discarding model result for {provider.value} after credentials changed."
-                    )
+        self.cache_models_if_client_matches(provider.value, models, client)
         return models, source.value
 
 

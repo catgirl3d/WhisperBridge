@@ -388,20 +388,18 @@ class TestCredentialChangeGuard:
         client = mocker.Mock()
         mock_provider_registry.get_client.return_value = client
 
-        cached = model_manager.cache_models_if_client_matches("openai", ["gpt-5.4-mini"], client)
+        model_manager.cache_models_if_client_matches("openai", ["gpt-5.4-mini"], client)
 
-        assert cached is True
         assert model_manager.get_cached_models("openai") == ["gpt-5.4-mini"]
 
     def test_cache_models_if_client_matches_skips_when_credentials_changed(self, model_manager, mock_provider_registry, mocker):
         model_manager._models_cache["google"] = ["gemini-2.0-flash"]
         mock_provider_registry.get_client.return_value = mocker.Mock()
 
-        cached = model_manager.cache_models_if_client_matches(
+        model_manager.cache_models_if_client_matches(
             "openai", ["stale-model"], mocker.Mock()
         )
 
-        assert cached is False
         assert model_manager.get_cached_models("openai") is None
         assert model_manager.get_cached_models("google") == ["gemini-2.0-flash"]
 
