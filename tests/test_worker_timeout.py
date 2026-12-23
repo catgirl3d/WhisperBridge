@@ -709,13 +709,13 @@ class TestApiTestWorker:
         mock_api.get_available_models_sync.return_value = ([], 'api')
         mock_get_api.return_value = mock_api
         
-        worker = ApiTestWorker("openai", "valid-key")
+        worker = ApiTestWorker("openai", "valid-key", "free")
         finished_spy = QSignalSpy(worker.finished)
         
         worker.run()
         
         assert finished_spy.count() == 1
-        assert finished_spy.at(0) == [False, "No models available for this API key", [], ""]
+        assert finished_spy.at(0) == [False, "No models available for this API key"]
     
     def test_api_test_worker_unconfigured(self, qtbot, mocker):
         """Test API test worker handles unconfigured provider."""
@@ -726,10 +726,10 @@ class TestApiTestWorker:
         mock_api.get_available_models_sync.return_value = ([], 'unconfigured')
         mock_get_api.return_value = mock_api
         
-        worker = ApiTestWorker("openai", "valid-key")
+        worker = ApiTestWorker("openai", "valid-key", "free")
         finished_spy = QSignalSpy(worker.finished)
         
         worker.run()
         
         assert finished_spy.count() == 1
-        assert finished_spy.at(0) == [False, "API error or invalid key", [], ""]
+        assert finished_spy.at(0) == [False, "API error or invalid key"]

@@ -4,7 +4,7 @@ Help texts for WhisperBridge settings dialog.
 Centralized dictionary of help texts for settings fields.
 Each entry contains:
 - 'tooltip': Short text shown on hover
-- 'detailed': Rich HTML text shown on click (optional)
+- 'detailed': Rich HTML text shown on click of the "?" button, only for fields that have one
 """
 
 HELP_TEXTS = {
@@ -45,7 +45,6 @@ HELP_TEXTS = {
     # Translation Tab
     "translation.auto_swap": {
         "tooltip": "Automatically swap English↔Russian for OCR translations.",
-        "detailed": "<b>Auto-swap</b><br>When enabled, OCR translations will detect language and swap: English→Russian, Russian→English."
     },
     "translation.system_prompt": {
         "tooltip": "Custom instructions for the translation model.",
@@ -66,42 +65,17 @@ HELP_TEXTS = {
         "tooltip": "Hotkey to capture screen region for OCR translation.",
         "detailed": "<b>Capture Screen</b><br>Select area of screen for OCR processing. Requires OCR to be enabled."
     },
-    "hotkeys.translate": {
-        "tooltip": "Hotkey to translate selected text.",
-        "detailed": "<b>Translate</b><br>Translate currently selected text in any application."
-    },
-    "hotkeys.activate_app": {
-        "tooltip": "Hotkey to show the main application window.",
-        "detailed": "<b>Activate App</b><br>Global hotkey to bring up the main WhisperBridge window. Format: ctrl+shift+t or alt+f1"
-    },
     "hotkeys.copy_translate": {
         "tooltip": "Hotkey to copy clipboard text and translate it.",
         "detailed": "<b>Copy→Translate</b><br>Copies text from clipboard and opens translator. Useful for text that can't be selected."
     },
     "hotkeys.auto_copy_hotkey": {
         "tooltip": "Automatically copy translated text\nto clipboard when using hotkeys.",
-        "detailed": "<b>Auto-copy (Hotkey)</b><br>When enabled, translations via hotkeys are automatically copied to clipboard."
-    },
-    "hotkeys.auto_copy_main": {
-        "tooltip": "Automatically copy translated text\nto clipboard (main translator window).",
-        "detailed": "<b>Auto-copy (Main Window)</b><br>When enabled, translations in the main window are automatically copied to clipboard."
-    },
-    "hotkeys.clipboard_poll_timeout": {
-        "tooltip": "How often to check clipboard for changes (milliseconds).",
-        "detailed": "<b>Clipboard Polling</b><br>Lower values respond faster but use more CPU. Higher values save battery but may miss quick copies."
     },
 
     # General Tab
-    # "general.theme": {
-    #     "tooltip": "Choose UI theme: dark, light, or system default.",
-    #     "detailed": "<b>Theme</b><br><b>Dark:</b> Easy on eyes in low light<br><b>Light:</b> Classic bright interface<br><b>System:</b> Follows OS preference"
-    # },
     "general.log_level": {
         "tooltip": "Set logging verbosity for debugging and troubleshooting.",
         "detailed": "<b>Log Level</b><br><b>DEBUG:</b> Most verbose, for development<br><b>INFO:</b> Normal operation<br><b>WARNING/ERROR:</b> Only issues"
-    },
-    "general.show_notifications": {
-        "tooltip": "Show system tray notifications for translation results.",
-        "detailed": "<b>Notifications</b><br>When enabled, you'll see popups for completed translations and errors."
     },
 }

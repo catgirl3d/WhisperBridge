@@ -13,23 +13,23 @@ class TestWorkers:
     """Test worker signal emissions."""
 
     def test_model_list_worker_success(self, qapp, mocker):
-        """ModelListWorker emits the provider, models, and source from APIManager."""
+        """ModelListWorker emits the models, source and request number."""
         mock_get_api = mocker.patch("whisperbridge.ui_qt.workers.get_api_manager")
         mock_api = Mock()
         mock_api.is_initialized.return_value = True
         mock_api.get_available_models_sync.return_value = (["gpt-5.4-mini"], "cache")
         mock_get_api.return_value = mock_api
 
-        worker = ModelListWorker("openai", generation=3, model_to_select="gpt-5.4-mini")
+        worker = ModelListWorker("openai", "sk-typed", 3)
         results = []
         worker.finished.connect(lambda *args: results.append(list(args)))
 
         worker.run()
 
-        assert results == [["openai", ["gpt-5.4-mini"], "cache", 3, "gpt-5.4-mini"]]
+        assert results == [[["gpt-5.4-mini"], "cache", 3]]
         mock_api.get_available_models_sync.assert_called_once_with(
             provider=APIProvider.OPENAI,
-            temp_api_key=None,
+            temp_api_key="sk-typed",
         )
 
     def test_model_list_worker_error_emits_error_source(self, qapp, mocker):
@@ -40,13 +40,13 @@ class TestWorkers:
         mock_api.get_available_models_sync.side_effect = RuntimeError("API down")
         mock_get_api.return_value = mock_api
 
-        worker = ModelListWorker("google", generation=4)
+        worker = ModelListWorker("google", None, 4)
         results = []
         worker.finished.connect(lambda *args: results.append(list(args)))
 
         worker.run()
 
-        assert results == [["google", [], "error", 4, None]]
+        assert results == [[[], "error", 4]]
 
     def test_api_test_worker_success(self, qapp, mocker):
         """Test ApiTestWorker emits finished on success."""
@@ -56,12 +56,12 @@ class TestWorkers:
         mock_api.get_available_models_sync.return_value = (['gpt-5.4-mini'], 'mock')
         mock_get_api.return_value = mock_api
 
-        worker = ApiTestWorker('openai', 'sk-test')
+        worker = ApiTestWorker('openai', 'sk-test', 'free')
         results = []
         worker.finished.connect(lambda *args: results.append(list(args)))
         worker.run()
 
-        assert results == [[True, '', ['gpt-5.4-mini'], 'mock']]
+        assert results == [[True, '']]
         mock_api.get_available_models_sync.assert_called_once_with(
             provider=APIProvider.OPENAI, temp_api_key='sk-test'
         )
@@ -75,16 +75,28 @@ class TestWorkers:
         mock_api.get_available_models_sync.return_value = ([], 'error')
         mock_get_api.return_value = mock_api
 
-        worker = ApiTestWorker('openai', 'sk-test')
+        worker = ApiTestWorker('openai', 'sk-test', 'free')
         results = []
         worker.finished.connect(lambda *args: results.append(list(args)))
         worker.run()
 
-        assert results == [[False, 'API error or invalid key', [], '']]
+        assert results == [[False, 'API error or invalid key']]
         mock_api.get_available_models_sync.assert_called_once_with(
             provider=APIProvider.OPENAI, temp_api_key='sk-test'
         )
         mock_api.initialize.assert_not_called()
+
+    def test_api_test_worker_uses_the_given_deepl_plan(self, qapp, mocker):
+        """The plan chosen in the form is tested, not the saved one ('free' by default)."""
+        client_class = mocker.patch("whisperbridge.ui_qt.workers.DeepLClientAdapter")
+
+        worker = ApiTestWorker("deepl", "key", "pro")
+        results = []
+        worker.finished.connect(lambda *args: results.append(list(args)))
+        worker.run()
+
+        assert client_class.call_args.kwargs["plan"] == "pro"
+        assert results == [[True, ""]]
 
     def test_translation_worker_success(self, qapp, mocker):
         """Test TranslationWorker translates text and emits finished signal."""

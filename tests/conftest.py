@@ -75,6 +75,9 @@ def ui(qtbot, mocker):
         if window:
             window.dismiss()
             window.deleteLater()
+    if service.settings_dialog:
+        service.settings_dialog.close()
+        service.settings_dialog.deleteLater()
 
 
 @pytest.fixture

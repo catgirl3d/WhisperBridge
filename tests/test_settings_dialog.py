@@ -1,342 +1,796 @@
-"""Regression tests for SettingsDialog single ownership and patch-based saving."""
+"""Behaviour of the settings dialog, through the real UIService, ConfigService and key store.
 
-import whisperbridge.ui_qt.settings_dialog as settings_dialog_module
-from unittest.mock import Mock
+The stand-ins are the app's worker starter, message boxes, the API manager (network clients) and
+logging setup, which would replace the log sinks of the whole test run.
+"""
 
+import sys
+
+import keyring
 import pytest
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLabel, QLineEdit, QMessageBox, QTableWidgetSelectionRange, QToolButton, QToolTip
 
 from whisperbridge.core.config import Settings
 from whisperbridge.core.updater import RELEASES_PAGE, Update
 from whisperbridge.services.config_service import ConfigService, config_service
-from whisperbridge.ui_qt.overlay_window import OverlayWindow
-from whisperbridge.ui_qt.settings_dialog import SettingsDialog
+from whisperbridge.ui_qt.workers import ApiTestWorker, ModelListWorker, UpdateCheckWorker, UpdateDownloadWorker
+from whisperbridge.utils.help_texts import HELP_TEXTS
+
+KEYS = {
+    "openai": "sk-" + "a" * 24,
+    "google": "AIza" + "b" * 35,
+    "deepl": "12345678-1234-1234-1234-123456789abc:fx",
+}
+OTHER_OPENAI_KEY = "sk-" + "z" * 24
+UPDATE = Update("9.9.9", "https://example.test/WhisperBridge.exe", "sha256:0")
 
 
-def test_open_settings_reuses_single_dialog_and_selects_requested_tab(ui, mocker):
-    """Repeated open_settings calls reuse one UIService-owned dialog instance."""
-    dialog_instance = Mock()
-    dialog_cls = mocker.patch(
-        "whisperbridge.services.ui_service.SettingsDialog",
-        return_value=dialog_instance,
-    )
-    fake_settings = Mock(spec=Settings)
-    mocker.patch.object(config_service, "get_settings", return_value=fake_settings)
+class Workers(list):
+    """Stands in for QtApp.create_and_run_worker: a test answers a request by calling its on_finished."""
 
-    ui.open_settings()
-    ui.open_settings(tab_title="Stylist")
+    def __call__(self, worker, on_finished):
+        self.append((worker, on_finished))
 
-    dialog_cls.assert_called_once_with(app=ui.app)
-    assert ui.settings_dialog is dialog_instance
-    assert dialog_instance._load_settings.call_count == 2
-    dialog_instance._load_settings.assert_called_with(settings=fake_settings)
-    dialog_instance.select_tab_by_title.assert_called_once_with("Stylist")
+    def of(self, worker_class):
+        return [(worker, on_finished) for worker, on_finished in self if isinstance(worker, worker_class)]
+
+    def answer_models(self, models, source="api", number=-1):
+        worker, on_finished = self.of(ModelListWorker)[number]
+        on_finished(models, source, worker.request)
 
 
-def test_open_stylist_settings_delegates_to_existing_ui_service():
-    """Overlay must delegate the Stylist path to the canonical UIService owner."""
-    ui_service = Mock()
-    overlay = OverlayWindow.__new__(OverlayWindow)
-    overlay._ui_service = ui_service
+@pytest.fixture(autouse=True)
+def outside_world(mocker):
+    mocker.patch("whisperbridge.core.api_manager.get_api_manager")
+    mocker.patch("whisperbridge.core.logger.setup_logging")
 
-    overlay._open_stylist_settings()
 
-    ui_service.open_settings.assert_called_once_with(tab_title="Stylist")
+@pytest.fixture(autouse=True)
+def messages(mocker):
+    return {name: mocker.patch.object(QMessageBox, name) for name in ("information", "warning", "critical", "question")}
 
 
 @pytest.fixture
-def dialog(qtbot, mocker):
-    """Real SettingsDialog wired to a deterministic default-settings config mock."""
-    settings = Settings()
-    fake_config = Mock()
-    fake_config.get_settings.return_value = settings
-    fake_config.get_setting.side_effect = lambda key, **kwargs: getattr(settings, key, None)
-    fake_config.update_settings.return_value = True
-    mocker.patch("whisperbridge.ui_qt.settings_dialog.config_service", fake_config)
-
-    api_manager = Mock()
-    api_manager.is_initialized.return_value = False
-    mocker.patch("whisperbridge.ui_qt.settings_dialog.get_api_manager", return_value=api_manager)
-
-    dlg = SettingsDialog(app=Mock(), parent=None)
-    qtbot.addWidget(dlg)
-    return dlg
+def workers(ui):
+    recorder = Workers()
+    ui.app.create_and_run_worker = recorder
+    return recorder
 
 
-def test_select_tab_by_title_selects_visible_tab(dialog):
-    assert dialog.select_tab_by_title("Stylist") is True
-    assert dialog.tab_widget.tabText(dialog.tab_widget.currentIndex()) == "Stylist"
+@pytest.fixture
+def open_dialog(ui, workers):
+    def open_settings(tab_title=None):
+        ui.open_settings(tab_title=tab_title)
+        ui.notifier.error.assert_not_called()
+        return ui.settings_dialog
+
+    return open_settings
 
 
-def test_select_tab_by_unknown_title_keeps_current_tab(dialog):
+def store(**values):
+    assert config_service.update_settings(values)
+
+
+def store_keys(*providers):
+    store(**{f"{provider}_api_key": KEYS[provider] for provider in providers})
+
+
+def saved() -> Settings:
+    """The settings as the next start of the application would read them."""
+    return ConfigService().get_settings()
+
+
+def choose(combo, data):
+    combo.setCurrentIndex(combo.findData(data))
+
+
+def items(combo):
+    return [combo.itemText(i) for i in range(combo.count())]
+
+
+def current_tab(dialog):
+    return dialog.tab_widget.tabText(dialog.tab_widget.currentIndex())
+
+
+def visible_labels(dialog):
+    return {label.text() for label in dialog.findChildren(QLabel) if label.isVisible()}
+
+
+def model_status(dialog):
+    """The text of the row under the model combo, None when the row is hidden."""
     dialog.select_tab_by_title("API")
-    current_index = dialog.tab_widget.currentIndex()
-
-    assert dialog.select_tab_by_title("NoSuchTab") is False
-    assert dialog.tab_widget.currentIndex() == current_index
+    return dialog.model_status_label.text() if dialog.model_status_label.isVisible() else None
 
 
-def test_select_tab_by_hidden_title_keeps_current_tab(dialog):
-    stylist_index = dialog.tab_widget.indexOf(dialog._stylist_tab)
-    dialog.tab_widget.setTabVisible(stylist_index, False)
-    current_index = dialog.tab_widget.currentIndex()
-
-    assert dialog.select_tab_by_title("Stylist") is False
-    assert dialog.tab_widget.currentIndex() == current_index
+def type_key(dialog, provider, text):
+    edit = dialog.api_key_edits[provider]
+    edit.clear()
+    QTest.keyClicks(edit, text)
 
 
-def test_stale_model_list_result_is_ignored(dialog, mocker):
-    """A result from an older provider load must not overwrite the current combo."""
-    dialog._models_load_generation = 2
-    apply_models = mocker.patch.object(dialog, "_apply_available_models_to_ui")
-
-    dialog._on_models_loaded("openai", ["gpt-5.4-mini"], "api", 1, None)
-
-    apply_models.assert_not_called()
+def table_rows(dialog):
+    table = dialog.styles_table
+    return [{"name": table.item(row, 0).text(), "prompt": table.item(row, 1).text()} for row in range(table.rowCount())]
 
 
-def test_current_model_list_result_is_applied(dialog, mocker):
-    """The latest model load result updates the model selector."""
-    dialog._models_load_generation = 2
-    apply_models = mocker.patch.object(dialog, "_apply_available_models_to_ui")
-
-    dialog._on_models_loaded("openai", ["gpt-5.4-mini"], "cache", 2, "gpt-5.4-mini")
-
-    apply_models.assert_called_once_with(
-        ["gpt-5.4-mini"],
-        "gpt-5.4-mini",
-        "cache",
-        "openai",
-    )
+# --- Opening ------------------------------------------------------------------------
 
 
-def test_switching_to_non_model_provider_invalidates_in_flight_load(dialog):
-    """Switching to DeepL must invalidate an older OpenAI load result."""
-    dialog._models_load_generation = 2
+def test_first_opening_requests_the_model_list_exactly_once(open_dialog, workers, qtbot):
+    store_keys("google")
+    store(api_provider="google")  # not the provider a new combo starts with
 
-    dialog._load_models("deepl")
+    open_dialog()
+    qtbot.wait(700)  # longer than the pause after typing a key
 
-    assert dialog._models_load_generation == 3
-    assert dialog.model_combo.currentText() == "Translation Engine"
-
-
-def test_api_test_result_invalidates_in_flight_model_load(dialog, mocker):
-    """Models applied after a successful API test must not be overwritten by an older load."""
-    mocker.patch.object(QMessageBox, "information")
-    apply_models = mocker.patch.object(dialog, "_apply_available_models_to_ui")
-
-    # An in-flight model load (generation 2) predates the finished API test.
-    dialog._models_load_generation = 2
-    dialog._on_test_finished(True, "", ["gpt-5.4-mini"], "api")
-
-    assert dialog._models_load_generation == 3
-    assert apply_models.call_count == 1
-
-    # The late result from the superseded generation must be discarded.
-    dialog._on_models_loaded("openai", ["stale-model"], "api", 2, None)
-
-    assert apply_models.call_count == 1
+    assert len(workers.of(ModelListWorker)) == 1
 
 
-def test_unchanged_form_produces_empty_patch(dialog):
-    assert dialog._build_settings_patch() == {}
-
-
-def test_patch_includes_only_changed_field(dialog):
+def test_opening_again_keeps_unsaved_edits_and_switches_to_the_requested_tab(open_dialog, workers):
+    store_keys("openai")
+    dialog = open_dialog()
     dialog.api_timeout_spin.setValue(45)
 
-    assert dialog._build_settings_patch() == {"api_timeout": 45}
+    assert open_dialog(tab_title="Hotkeys") is dialog
+
+    assert dialog.api_timeout_spin.value() == 45
+    assert current_tab(dialog) == "Hotkeys"
+    assert len(workers.of(ModelListWorker)) == 1
 
 
-def test_patch_includes_api_key_only_when_changed_from_baseline(dialog):
-    dialog.api_key_edits["google"].setText("AIza-test-key")
-
-    assert dialog._build_settings_patch() == {"google_api_key": "AIza-test-key"}
-
-
-def test_patch_reports_cleared_api_key_as_none(dialog):
-    dialog._form_baseline.google_api_key = "AIza-existing"
-    dialog.api_key_edits["google"].setText("")
-
-    assert dialog._build_settings_patch() == {"google_api_key": None}
-
-
-def test_patch_excludes_model_placeholder_but_includes_real_model(dialog):
-    assert dialog.model_combo.currentText() in SettingsDialog.MODEL_PLACEHOLDERS
-    assert "openai_model" not in dialog._build_settings_patch()
-
-    dialog.model_combo.setCurrentText("gpt-test-model")
-
-    assert dialog._build_settings_patch() == {"openai_model": "gpt-test-model"}
-
-
-def test_patch_includes_text_styles_only_when_changed(dialog):
-    expected_styles = [dict(style) for style in dialog._form_baseline.text_styles]
-    expected_styles[0]["name"] = "Renamed Style"
-
-    dialog.styles_table.item(0, 0).setText("Renamed Style")
-
-    assert dialog._build_settings_patch() == {"text_styles": expected_styles}
-
-
-def test_baseline_strings_are_normalized_before_comparison(dialog):
-    """Stored whitespace must not turn an untouched form into a non-empty patch."""
-    dialog._form_baseline.system_prompt = f"  {dialog._form_baseline.system_prompt}  "
-    dialog._form_baseline.google_api_key = " AIza-existing "
-    dialog.api_key_edits["google"].setText("AIza-existing")
-    dialog._form_baseline.text_styles[1]["prompt"] = (
-        f"  {dialog._form_baseline.text_styles[1]['prompt']}  "
-    )
-
-    assert dialog._build_settings_patch() == {}
-
-
-def test_baseline_incomplete_style_entries_do_not_create_false_diff(dialog):
-    """Stored styles without a name or prompt must not produce a save diff."""
-    styles = [dict(style) for style in dialog._form_baseline.text_styles]
-    styles.append({"name": "", "prompt": "orphan prompt"})
-    styles.append({"name": "   ", "prompt": ""})
-    dialog._form_baseline.text_styles = styles
-
-    assert dialog._build_settings_patch() == {}
-
-
-def test_missing_baseline_refuses_to_build_patch_and_keeps_dialog_open(dialog, mocker):
-    """A missing baseline is a programming error: never diff against live settings."""
-    mocker.patch("whisperbridge.ui_qt.settings_dialog.QMessageBox.critical")
-    dialog.show()
+def test_cancel_and_open_shows_the_saved_values_again(open_dialog):
+    dialog = open_dialog()
     dialog.api_timeout_spin.setValue(45)
-    dialog._form_baseline = None
-
-    with pytest.raises(RuntimeError):
-        dialog._build_settings_patch()
-
-    dialog._on_save()
-
-    settings_dialog_module.config_service.update_settings.assert_not_called()
-    assert dialog.isVisible()
-
-
-def test_load_time_model_fallback_is_not_saved_as_user_change(dialog):
-    """Auto-selected default model is baseline until the user picks another one."""
-    dialog._apply_available_models_to_ui(["m-a", "m-b"], "saved-model", "mock", "openai")
-
-    assert dialog.model_combo.currentText() == "m-a"
-    assert "openai_model" not in dialog._build_settings_patch()
-
-    dialog.model_combo.setCurrentText("m-b")
-
-    assert dialog._build_settings_patch() == {"openai_model": "m-b"}
-
-
-def test_exact_model_restore_clears_recorded_fallback(dialog):
-    """Restoring the saved model must not keep a stale fallback baseline."""
-    saved_model = dialog._form_baseline.openai_model
-    dialog._loaded_model_defaults["openai_model"] = "stale-default"
-
-    dialog._apply_available_models_to_ui(
-        [saved_model, "other-model"], saved_model, "mock", "openai"
-    )
-
-    assert dialog.model_combo.currentText() == saved_model
-    assert dialog._loaded_model_defaults == {}
-    assert "openai_model" not in dialog._build_settings_patch()
-
-
-def test_save_applies_exact_patch_and_closes_on_success(dialog):
-    dialog.show()
-    dialog.api_timeout_spin.setValue(45)
-
-    dialog._on_save()
-
-    settings_dialog_module.config_service.update_settings.assert_called_once_with(
-        {"api_timeout": 45}
-    )
-    assert dialog.result() == QDialog.DialogCode.Accepted
+    dialog.cancel_button.click()
     assert not dialog.isVisible()
 
+    assert open_dialog() is dialog
 
-def test_save_without_changes_closes_without_write(dialog):
-    dialog.show()
-
-    dialog._on_save()
-
-    settings_dialog_module.config_service.update_settings.assert_not_called()
-    assert not dialog.isVisible()
-
-
-def test_failed_save_keeps_dialog_open(dialog, mocker):
-    mocker.patch("whisperbridge.ui_qt.settings_dialog.QMessageBox.critical")
-    settings_dialog_module.config_service.update_settings.return_value = False
-    dialog.show()
-    dialog.api_timeout_spin.setValue(45)
-
-    dialog._on_save()
-
-    settings_dialog_module.config_service.update_settings.assert_called_once_with(
-        {"api_timeout": 45}
-    )
     assert dialog.isVisible()
+    assert dialog.api_timeout_spin.value() == Settings().api_timeout
 
 
-def test_deleting_api_key_reinitializes_once_across_service_and_dialog(dialog, mocker, isolated_user_data):
-    isolated_user_data["openai_api_key"] = "existing-key"
-    actual_manager = mocker.Mock()
-    mocker.patch(
-        "whisperbridge.core.api_manager.get_api_manager",
-        return_value=actual_manager,
+def test_edit_styles_button_of_the_translator_opens_the_stylist_tab(ui, workers):
+    ui.toggle_overlay()
+
+    ui.overlay_windows["main"].view.edit_styles_btn.click()
+
+    assert ui.settings_dialog.isVisible()
+    assert current_tab(ui.settings_dialog) == "Stylist"
+
+
+def test_stylist_tab_follows_the_provider_and_returns_after_cancel(open_dialog):
+    dialog = open_dialog(tab_title="API")
+    choose(dialog.api_provider_combo, "deepl")
+
+    stylist = next(i for i in range(dialog.tab_widget.count()) if dialog.tab_widget.tabText(i) == "Stylist")
+    assert not dialog.tab_widget.isTabVisible(stylist)
+    dialog.select_tab_by_title("Stylist")
+    assert current_tab(dialog) == "API"
+
+    dialog.cancel_button.click()
+    open_dialog(tab_title="Stylist")
+
+    assert dialog.tab_widget.isTabVisible(stylist)
+    assert current_tab(dialog) == "Stylist"
+
+
+@pytest.mark.parametrize(
+    "provider, key_label, rows",
+    [
+        ("openai", "OpenAI API Key:", {"Model:", "Reasoning Effort:", "OpenAI Vision Model:"}),
+        ("google", "Google API Key:", {"Model:", "Google Vision Model:"}),
+        ("deepl", "DeepL API Key:", {"DeepL Plan:"}),
+    ],
+)
+def test_only_the_controls_of_the_provider_are_shown(open_dialog, provider, key_label, rows):
+    provider_rows = {"Model:", "Reasoning Effort:", "OpenAI Vision Model:", "Google Vision Model:", "DeepL Plan:"}
+    dialog = open_dialog(tab_title="API")
+    choose(dialog.api_provider_combo, "google" if provider == "deepl" else "deepl")
+
+    choose(dialog.api_provider_combo, provider)
+
+    assert {name for name, edit in dialog.api_key_edits.items() if edit.isVisible()} == {provider}
+    assert {edit.echoMode() for edit in dialog.api_key_edits.values()} == {QLineEdit.EchoMode.Password}
+    assert key_label in visible_labels(dialog)
+    assert visible_labels(dialog) & provider_rows == rows
+    assert dialog.model_combo.isVisible() == ("Model:" in rows)
+    assert dialog.openai_reasoning_effort_combo.isVisible() == ("Reasoning Effort:" in rows)
+    assert dialog.openai_vision_model_combo.isVisible() == ("OpenAI Vision Model:" in rows)
+    assert dialog.google_vision_model_edit.isVisible() == ("Google Vision Model:" in rows)
+    assert dialog.deepl_plan_combo.isVisible() == ("DeepL Plan:" in rows)
+    assert (model_status(dialog) is None) == (provider == "deepl")  # no key is stored
+
+
+@pytest.mark.parametrize(
+    "provider, field", [("openai", "openai_vision_model_combo"), ("google", "google_vision_model_edit")]
+)
+def test_vision_model_field_is_enabled_only_with_an_api_key(open_dialog, qtbot, provider, field):
+    store(api_provider=provider)
+    dialog = open_dialog()
+    assert not getattr(dialog, field).isEnabled()
+
+    type_key(dialog, provider, KEYS[provider])
+    qtbot.waitUntil(getattr(dialog, field).isEnabled, timeout=3000)
+
+
+def test_hint_button_shows_the_detailed_help(open_dialog, mocker):
+    show_text = mocker.patch.object(QToolTip, "showText")
+    dialog = open_dialog(tab_title="API")
+    caption = next(label for label in dialog.findChildren(QLabel) if label.text() == "Provider:")
+
+    caption.parentWidget().findChild(QToolButton).click()
+
+    assert show_text.call_args.args[1] == HELP_TEXTS["api.provider"]["detailed"]
+
+
+def test_reasoning_effort_choices_are_labelled(open_dialog):
+    dialog = open_dialog()
+
+    assert items(dialog.openai_reasoning_effort_combo) == [
+        "No override (model default)", "none", "minimal", "low", "medium", "high", "xhigh"
+    ]
+
+
+@pytest.mark.parametrize("frozen", [False, True])
+def test_update_button_is_offered_only_by_the_packaged_app(open_dialog, monkeypatch, frozen):
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+
+    dialog = open_dialog(tab_title="General")
+
+    assert dialog.update_button.isVisible() == frozen
+
+
+# --- Loading and saving every setting -------------------------------------------------
+
+
+def combo_data(name):
+    return (lambda d: getattr(d, name).currentData()), (lambda d, value: choose(getattr(d, name), value))
+
+
+def combo_text(name):
+    return (lambda d: getattr(d, name).currentText()), (lambda d, value: getattr(d, name).setCurrentText(value))
+
+
+def spin(name):
+    return (lambda d: getattr(d, name).value()), (lambda d, value: getattr(d, name).setValue(value))
+
+
+def check(name):
+    return (lambda d: getattr(d, name).isChecked()), (lambda d, value: getattr(d, name).setChecked(value))
+
+
+def line(name):
+    return (lambda d: getattr(d, name).text()), (lambda d, value: getattr(d, name).setText(value))
+
+
+def text_area(name):
+    return (lambda d: getattr(d, name).toPlainText()), (lambda d, value: getattr(d, name).setPlainText(value))
+
+
+def api_key(provider):
+    return (
+        lambda d: d.api_key_edits[provider].text(),
+        lambda d, value: d.api_key_edits[provider].setText(value),
     )
-    settings_dialog_module.config_service.set_setting.side_effect = ConfigService().set_setting
 
-    dialog._load_models = mocker.Mock()
-    mocker.patch.object(
-        settings_dialog_module.QMessageBox,
-        "question",
-        return_value=QMessageBox.StandardButton.Yes,
+
+def rename_first_style(dialog, styles):
+    dialog.styles_table.item(0, 0).setText(styles[0]["name"])
+
+
+# key, stored value, new value, (read the widget, change the widget), other stored values
+FORM = [
+    ("api_provider", "google", "deepl", combo_data("api_provider_combo"), {}),
+    ("api_timeout", 33, 44, spin("api_timeout_spin"), {}),
+    ("openai_reasoning_effort", "high", "low", combo_data("openai_reasoning_effort_combo"), {}),
+    ("deepl_plan", "pro", "free", combo_text("deepl_plan_combo"), {"api_provider": "deepl"}),
+    ("auto_swap_en_ru", True, False, check("ocr_auto_swap_checkbox"), {}),
+    ("system_prompt", "stored prompt", "new prompt", text_area("system_prompt_edit"), {}),
+    ("ocr_llm_prompt", "stored OCR prompt", "new OCR prompt", text_area("ocr_llm_prompt_edit"), {}),
+    ("openai_model", "stored-model", "new-model", combo_text("model_combo"), {}),
+    ("google_model", "stored-gemini", "new-gemini", combo_text("model_combo"), {"api_provider": "google"}),
+    ("openai_vision_model", "stored-vision", "new-vision", combo_text("openai_vision_model_combo"), {}),
+    ("google_vision_model", "stored-g-vision", "new-g-vision", line("google_vision_model_edit"), {"api_provider": "google"}),
+    ("translate_hotkey", "ctrl+alt+1", "ctrl+alt+2", line("translate_hotkey_edit"), {}),
+    ("quick_translate_hotkey", "ctrl+alt+3", "ctrl+alt+4", line("quick_translate_hotkey_edit"), {}),
+    ("copy_translate_hotkey", "ctrl+alt+5", "ctrl+alt+6", line("copy_translate_hotkey_edit"), {}),
+    ("auto_copy_translated", True, False, check("auto_copy_translated_check"), {}),
+    ("clipboard_poll_timeout_ms", 1500, 2500, spin("clipboard_poll_timeout_spin"), {}),
+    ("log_level", "ERROR", "DEBUG", combo_text("log_level_combo"), {}),
+    ("show_notifications", True, False, check("show_notifications_check"), {}),
+    ("openai_api_key", KEYS["openai"], OTHER_OPENAI_KEY, api_key("openai"), {}),
+    ("google_api_key", KEYS["google"], "AIza" + "c" * 35, api_key("google"), {}),
+    ("deepl_api_key", KEYS["deepl"], "87654321-4321-4321-4321-cba987654321", api_key("deepl"), {}),
+    (
+        "text_styles",
+        [{"name": "Stored", "prompt": "Do it"}],
+        [{"name": "Renamed", "prompt": "Do it"}],
+        (table_rows, rename_first_style),
+        {},
+    ),
+]
+
+
+@pytest.mark.parametrize("key, stored, new, widget, others", FORM, ids=[case[0] for case in FORM])
+def test_setting_is_shown_and_a_change_saves_only_it(open_dialog, key, stored, new, widget, others):
+    read, change = widget
+    store(**{key: stored}, **others)
+    dialog = open_dialog()
+    assert read(dialog) == stored
+    before = saved().model_dump()
+
+    change(dialog, new)
+    dialog.save_button.click()
+
+    assert not dialog.isVisible()
+    assert saved().model_dump() == {**before, key: new}
+
+
+def test_untouched_form_saves_nothing(open_dialog, workers):
+    store(
+        openai_api_key=f" {KEYS['openai']} ",
+        openai_model=" my-model ",
+        openai_vision_model=" my-vision ",
+        system_prompt="  padded prompt  ",
+        text_styles=[{"name": " Padded ", "prompt": " text "}, {"name": "", "prompt": "no name"}],
     )
-    mocker.patch.object(settings_dialog_module.QMessageBox, "information")
-    dialog._on_delete_api_key()
+    settings = config_service.get_settings()
+    dialog = open_dialog()
+    workers.answer_models(["another-model"])
 
-    actual_manager.reinitialize.assert_called_once_with()
+    dialog.save_button.click()
+
+    assert not dialog.isVisible()
+    assert config_service.get_settings() is settings  # saving would have replaced the object
+    assert dialog.model_combo.currentText().strip() == "my-model"
+    assert dialog.openai_vision_model_combo.currentText().strip() == "my-vision"
+
+
+def test_a_setting_changed_elsewhere_survives_saving_another_one(open_dialog):
+    dialog = open_dialog()
+    store(system_prompt="changed elsewhere")
+
+    dialog.api_timeout_spin.setValue(45)
+    dialog.save_button.click()
+
+    assert saved().system_prompt == "changed elsewhere"
+    assert saved().api_timeout == 45
+
+
+def test_typed_model_is_saved_for_the_current_provider_only(open_dialog):
+    dialog = open_dialog()
+    dialog.model_combo.setEditText("typed-for-openai")
+    choose(dialog.api_provider_combo, "google")
+    dialog.model_combo.setEditText("typed-for-google")
+
+    dialog.save_button.click()
+
+    assert saved().google_model == "typed-for-google"
+    assert saved().openai_model == Settings().openai_model
+
+
+def test_typed_text_is_saved_without_surrounding_spaces(open_dialog):
+    dialog = open_dialog()
+    dialog.system_prompt_edit.setPlainText("  typed prompt \n")
+    dialog.model_combo.setEditText("  typed-model ")
+
+    dialog.save_button.click()
+
+    assert (saved().system_prompt, saved().openai_model) == ("typed prompt", "typed-model")
+
+
+def test_emptied_model_field_is_not_saved(open_dialog):
+    store(openai_model="stored-model")
+    dialog = open_dialog()
+
+    dialog.model_combo.setEditText("")
+    dialog.save_button.click()
+
+    assert saved().openai_model == "stored-model"
+
+
+def test_failed_save_keeps_the_dialog_open_with_its_edits(open_dialog, messages, mocker):
+    dialog = open_dialog()
+    dialog.api_timeout_spin.setValue(45)
+    mocker.patch.object(ConfigService, "_write_file", side_effect=OSError("disk full"))
+
+    dialog.save_button.click()
+
+    assert dialog.isVisible()
+    assert dialog.api_timeout_spin.value() == 45
+    messages["critical"].assert_called_once()
+
+
+# --- API keys -------------------------------------------------------------------------
+
+
+def test_typed_key_is_stored_and_an_emptied_one_removed(open_dialog, isolated_user_data):
+    dialog = open_dialog()
+    type_key(dialog, "openai", KEYS["openai"])
+    dialog.save_button.click()
+    assert isolated_user_data == {"openai_api_key": KEYS["openai"]}
+
+    open_dialog()
+    dialog.api_key_edits["openai"].clear()
+    dialog.save_button.click()
+
     assert isolated_user_data == {}
 
 
-def test_accepted_update_is_downloaded_and_restarts_app(dialog, mocker):
-    update = Update("9.9.9", "https://example.test/WhisperBridge.exe", "sha256:0")
-    mocker.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes)
+@pytest.mark.parametrize(
+    "answer, stored", [(QMessageBox.StandardButton.No, True), (QMessageBox.StandardButton.Yes, False)]
+)
+def test_delete_button_removes_the_key_only_when_confirmed(
+    open_dialog, workers, messages, isolated_user_data, answer, stored
+):
+    store_keys("openai")
+    messages["question"].return_value = answer
+    dialog = open_dialog()
+    workers.answer_models(["gpt-a"])
 
-    dialog._on_update_checked(update, "")
+    dialog.delete_api_key_button.click()
 
-    worker, on_finished = dialog.app.create_and_run_worker.call_args.args
-    assert worker.update == update
+    assert ("openai_api_key" in isolated_user_data) == stored
+    assert dialog.api_key_edits["openai"].text() == (KEYS["openai"] if stored else "")
+    assert items(dialog.model_combo) == (["gpt-a"] if stored else [])
+    assert model_status(dialog) == (None if stored else "No API key configured")
+    assert messages["information"].call_count == (0 if stored else 1)
+
+
+def test_a_deleted_key_typed_again_is_saved(open_dialog, messages, isolated_user_data):
+    store_keys("openai")
+    messages["question"].return_value = QMessageBox.StandardButton.Yes
+    dialog = open_dialog()
+    dialog.delete_api_key_button.click()
+
+    type_key(dialog, "openai", KEYS["openai"])
+    dialog.save_button.click()
+
+    assert isolated_user_data == {"openai_api_key": KEYS["openai"]}
+
+
+def test_failed_deletion_keeps_the_key(open_dialog, messages, mocker):
+    store_keys("openai")
+    messages["question"].return_value = QMessageBox.StandardButton.Yes
+    dialog = open_dialog()
+    mocker.patch.object(keyring, "delete_password", side_effect=RuntimeError("locked"))
+
+    dialog.delete_api_key_button.click()
+
+    assert dialog.api_key_edits["openai"].text() == KEYS["openai"]
+    messages["warning"].assert_called_once()
+    messages["information"].assert_not_called()
+
+
+# --- Model lists ------------------------------------------------------------------------
+
+
+def test_outdated_model_list_is_ignored(open_dialog, workers):
+    store_keys("openai", "google")
+    dialog = open_dialog()
+    choose(dialog.api_provider_combo, "google")
+
+    workers.answer_models(["gpt-outdated"], number=0)
+    assert items(dialog.model_combo) == []
+
+    workers.answer_models(["gemini-current"], number=1)
+    assert items(dialog.model_combo) == ["gemini-current"]
+
+
+def test_model_list_arriving_after_the_key_was_deleted_is_ignored(open_dialog, workers, messages):
+    store_keys("openai")
+    messages["question"].return_value = QMessageBox.StandardButton.Yes
+    dialog = open_dialog()
+    dialog.delete_api_key_button.click()
+
+    workers.answer_models(["gpt-late"])
+
+    assert items(dialog.model_combo) == []
+    assert model_status(dialog) == "No API key configured"
+
+
+def test_failed_model_list_arriving_after_switching_to_deepl_is_ignored(open_dialog, workers):
+    store_keys("openai")
+    dialog = open_dialog()
+    choose(dialog.api_provider_combo, "deepl")
+
+    workers.answer_models([], "error")
+
+    assert model_status(dialog) is None
+
+
+@pytest.mark.parametrize("picked", ["model-b", "not-in-the-list"])
+def test_arriving_model_list_keeps_the_text_of_both_combos(open_dialog, workers, picked):
+    store_keys("openai")
+    dialog = open_dialog()
+    dialog.model_combo.setEditText(picked)
+    dialog.openai_vision_model_combo.setEditText("unsaved-vision")
+
+    workers.answer_models(["model-a", "model-b"])
+
+    for combo, text in ((dialog.model_combo, picked), (dialog.openai_vision_model_combo, "unsaved-vision")):
+        assert items(combo) == ["model-a", "model-b"]
+        assert combo.currentText() == text
+    assert dialog.model_combo.currentIndex() == dialog.model_combo.findText(picked)
+
+
+def test_google_model_list_does_not_reach_the_openai_vision_combo(open_dialog, workers):
+    store_keys("openai", "google")
+    dialog = open_dialog()
+    workers.answer_models(["gpt-a"])
+
+    choose(dialog.api_provider_combo, "google")
+    workers.answer_models(["gemini-a"])
+
+    assert items(dialog.model_combo) == ["gemini-a"]
+    assert items(dialog.openai_vision_model_combo) == ["gpt-a"]
+
+
+@pytest.mark.parametrize("typed, expected", [("", "No API key configured"), ("bad", "Invalid API key format")])
+def test_unusable_key_is_explained_and_requests_nothing(open_dialog, workers, qtbot, typed, expected):
+    store_keys("openai")
+    dialog = open_dialog()
+    workers.answer_models(["gpt-a"])
+
+    type_key(dialog, "openai", "x")
+    qtbot.keyClick(dialog.api_key_edits["openai"], Qt.Key.Key_Backspace)
+    QTest.keyClicks(dialog.api_key_edits["openai"], typed)
+    qtbot.wait(700)
+
+    assert model_status(dialog) == expected
+    assert items(dialog.model_combo) == []
+    assert len(workers.of(ModelListWorker)) == 1
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("unconfigured", "No API key configured"),
+        ("error", "Failed to retrieve models list"),
+        ("api", "No models available"),
+    ],
+)
+def test_empty_model_list_is_explained_until_a_list_arrives(open_dialog, workers, qtbot, source, expected):
+    store_keys("openai")
+    dialog = open_dialog()
+    assert model_status(dialog) == "Loading models..."
+
+    workers.answer_models([], source)
+    assert model_status(dialog) == expected
+    qtbot.waitUntil(lambda: dialog.model_status_label.x() == dialog.model_combo.x())
+
+    dialog.test_api_button.click()
+    workers.of(ApiTestWorker)[0][1](True, "")
+    workers.answer_models(["gpt-a"])
+
+    assert model_status(dialog) is None
+
+
+def test_saved_key_is_not_passed_to_the_model_list_request(open_dialog, workers):
+    store_keys("openai")
+
+    open_dialog()
+
+    assert workers.of(ModelListWorker)[0][0].temp_api_key is None
+
+
+def test_typed_key_loads_the_list_after_a_pause(open_dialog, workers, qtbot):
+    store_keys("openai")
+    dialog = open_dialog()
+
+    edit = dialog.api_key_edits["openai"]
+    edit.setText(OTHER_OPENAI_KEY)
+
+    for _ in range(8):  # every keystroke leaves a well-formed key, typing goes on for longer than the pause
+        QTest.keyClicks(edit, "y")
+        qtbot.wait(100)
+
+    assert len(workers.of(ModelListWorker)) == 1
+    qtbot.waitUntil(lambda: len(workers.of(ModelListWorker)) == 2, timeout=3000)
+    qtbot.wait(700)
+
+    assert len(workers.of(ModelListWorker)) == 2
+    assert workers.of(ModelListWorker)[1][0].temp_api_key == OTHER_OPENAI_KEY + "y" * 8
+
+
+# --- API test ---------------------------------------------------------------------------
+
+
+def test_api_test_uses_the_deepl_plan_of_the_form(open_dialog, workers):
+    store(api_provider="deepl", deepl_api_key=KEYS["deepl"], deepl_plan="free")
+    dialog = open_dialog()
+    dialog.deepl_plan_combo.setCurrentText("pro")
+
+    dialog.test_api_button.click()
+
+    worker = workers.of(ApiTestWorker)[0][0]
+    assert (worker.provider, worker.api_key, worker.deepl_plan) == ("deepl", KEYS["deepl"], "pro")
+
+
+@pytest.mark.parametrize("typed, reason", [("", "Please enter an API key."), ("bad", "expected OpenAI key")])
+def test_api_test_without_a_usable_key_says_why(open_dialog, workers, messages, typed, reason):
+    dialog = open_dialog()
+    dialog.api_key_edits["openai"].setText(typed)
+
+    dialog.test_api_button.click()
+
+    assert workers.of(ApiTestWorker) == []
+    assert reason in messages["warning"].call_args.args[2]
+    assert dialog.test_api_button.isEnabled()
+
+
+@pytest.mark.parametrize("success, box", [(True, "information"), (False, "warning")])
+def test_api_test_button_is_disabled_while_testing(open_dialog, workers, messages, success, box):
+    store_keys("openai")
+    dialog = open_dialog()
+
+    dialog.test_api_button.click()
+    assert not dialog.test_api_button.isEnabled()
+    assert dialog.test_api_button.text() == "Testing..."
+
+    workers.of(ApiTestWorker)[0][1](success, "" if success else "quota exceeded")
+
+    assert dialog.test_api_button.isEnabled()
+    assert dialog.test_api_button.text() == "Test API"
+    messages[box].assert_called_once()
+    if not success:
+        assert "quota exceeded" in messages[box].call_args.args[2]
+
+
+def test_provider_switched_during_the_api_test_gets_its_own_model_list(open_dialog, workers):
+    store_keys("openai", "google")
+    dialog = open_dialog()
+    dialog.test_api_button.click()
+    choose(dialog.api_provider_combo, "google")
+    requested = len(workers.of(ModelListWorker))
+
+    workers.of(ApiTestWorker)[0][1](True, "")
+
+    assert len(workers.of(ModelListWorker)) == requested + 1
+    assert workers.of(ModelListWorker)[-1][0].provider == "google"
+
+
+# --- Changes made elsewhere -----------------------------------------------------------
+
+
+def test_open_dialog_follows_auto_swap_and_provider_changed_elsewhere(open_dialog):
+    store(auto_swap_en_ru=True)
+    dialog = open_dialog(tab_title="API")
+
+    store(auto_swap_en_ru=False)
+    store(api_provider="google")
+
+    assert not dialog.ocr_auto_swap_checkbox.isChecked()
+    assert dialog.api_provider_combo.currentData() == "google"
+    assert dialog.api_key_edits["google"].isVisible()
+
+    dialog.ocr_auto_swap_checkbox.setChecked(True)
+    choose(dialog.api_provider_combo, "openai")
+    dialog.save_button.click()
+
+    assert saved().auto_swap_en_ru is True
+    assert saved().api_provider == "openai"
+
+
+def test_hidden_dialog_requests_nothing_when_the_provider_changes_elsewhere(open_dialog, workers):
+    store_keys("openai", "google")
+    dialog = open_dialog()
+    dialog.cancel_button.click()
+
+    store(api_provider="google")
+
+    assert len(workers.of(ModelListWorker)) == 1
+
+    open_dialog()
+
+    assert len(workers.of(ModelListWorker)) == 2  # one for the opening, none left over from the change
+
+
+# --- Stylist table ------------------------------------------------------------------------
+
+STYLES = [{"name": "One", "prompt": "first"}, {"name": "Two", "prompt": "second"}, {"name": "Three", "prompt": "third"}]
+NEW_STYLE = {"name": "New Style", "prompt": "Describe how to rewrite the text. Only return the rewritten text."}
+
+
+def add_style(dialog):
+    dialog.add_style_btn.click()
+
+
+def edit_style(dialog):
+    dialog.styles_table.item(1, 1).setText("rewritten")
+
+
+def delete_first_two_styles(dialog):
+    dialog.styles_table.setRangeSelected(QTableWidgetSelectionRange(0, 0, 1, 1), True)
+    dialog.del_style_btn.click()
+
+
+def blank_a_name_and_a_prompt(dialog):
+    dialog.styles_table.item(0, 0).setText("  ")
+    dialog.styles_table.item(1, 1).setText("")
+
+
+def reset_styles(dialog):
+    dialog.reset_style_btn.click()
+
+
+@pytest.mark.parametrize(
+    "action, expected",
+    [
+        (add_style, [*STYLES, NEW_STYLE]),
+        (edit_style, [STYLES[0], {"name": "Two", "prompt": "rewritten"}, STYLES[2]]),
+        (delete_first_two_styles, [STYLES[2]]),
+        (blank_a_name_and_a_prompt, [STYLES[2]]),
+        (reset_styles, Settings().text_styles),
+    ],
+)
+def test_stylist_table_change_is_saved(open_dialog, action, expected):
+    store(text_styles=STYLES)
+    dialog = open_dialog(tab_title="Stylist")
+
+    action(dialog)
+    dialog.save_button.click()
+
+    assert saved().text_styles == expected
+
+
+# --- Updates ------------------------------------------------------------------------------
+
+
+def check_for_updates(dialog, workers, answer, error=""):
+    dialog.update_button.click()
     assert not dialog.update_button.isEnabled()
+    workers.of(UpdateCheckWorker)[0][1](answer, error)
 
+
+@pytest.mark.parametrize(
+    "error, box, said", [("", "information", "latest version"), ("no network", "warning", "no network")]
+)
+def test_update_check_without_an_update_says_why(open_dialog, workers, messages, error, box, said):
+    dialog = open_dialog()
+
+    check_for_updates(dialog, workers, None, error)
+
+    assert said in messages[box].call_args.args[2]
+    assert dialog.update_button.isEnabled()
+    assert dialog.update_button.text() == "Check for updates"
+
+
+def test_accepted_update_is_downloaded_and_restarts_the_app(open_dialog, workers, messages, ui):
+    messages["question"].return_value = QMessageBox.StandardButton.Yes
+    dialog = open_dialog()
+
+    check_for_updates(dialog, workers, UPDATE)
+
+    worker, on_finished = workers.of(UpdateDownloadWorker)[0]
+    assert worker.update == UPDATE
+    assert not dialog.update_button.isEnabled()
     on_finished(True, "")
-    dialog.app.restart_for_update.assert_called_once_with()
+    ui.app.restart_for_update.assert_called_once_with()
 
 
-def test_declined_update_is_not_downloaded(dialog, mocker):
-    mocker.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No)
+def test_declined_update_is_not_downloaded(open_dialog, workers, messages):
+    messages["question"].return_value = QMessageBox.StandardButton.No
+    dialog = open_dialog()
 
-    dialog._on_update_checked(Update("9.9.9", "https://example.test/WhisperBridge.exe", "sha256:0"), "")
+    check_for_updates(dialog, workers, UPDATE)
 
-    dialog.app.create_and_run_worker.assert_not_called()
+    assert workers.of(UpdateDownloadWorker) == []
     assert dialog.update_button.isEnabled()
 
 
-def test_failed_update_download_offers_manual_link_without_restart(dialog, mocker):
-    warning = mocker.patch.object(QMessageBox, "warning")
+def test_failed_update_download_offers_a_manual_link_without_restart(open_dialog, workers, messages, ui):
+    messages["question"].return_value = QMessageBox.StandardButton.Yes
+    dialog = open_dialog()
+    check_for_updates(dialog, workers, UPDATE)
 
-    dialog._on_update_downloaded(False, "Permission denied: <exe>")
+    workers.of(UpdateDownloadWorker)[0][1](False, "Permission denied: <exe>")
 
-    dialog.app.restart_for_update.assert_not_called()
+    ui.app.restart_for_update.assert_not_called()
     assert dialog.update_button.isEnabled()
-    text = warning.call_args.args[2]
+    text = messages["warning"].call_args.args[2]
     assert "&lt;exe&gt;" in text
     assert RELEASES_PAGE in text
-
-
-def test_empty_model_list_does_not_overwrite_saved_model(dialog):
-    dialog.model_combo.clear()
-
-    assert "openai_model" not in dialog._build_settings_patch()

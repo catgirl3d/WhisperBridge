@@ -144,29 +144,29 @@ class CaptureOcrTranslateWorker(QObject):
 class ApiTestWorker(QObject):
     """Worker for testing API key asynchronously."""
 
-    finished = Signal(bool, str, list, str)  # success, error_message, models, source
+    finished = Signal(bool, str)  # success, error_message
 
-    def __init__(self, provider: str, api_key: str):
+    def __init__(self, provider: str, api_key: str, deepl_plan: str):
         super().__init__()
         self.provider = provider
         self.api_key = api_key
+        self.deepl_plan = deepl_plan
 
     def run(self):
-        """Test the API key by delegating to APIManager with a temporary key and emit models to avoid double fetch."""
+        """Test the API key by delegating to APIManager with a temporary key."""
         try:
             if self.provider == "deepl":
                 # Special handling for DeepL: perform a real translation request
-                plan = config_service.get_setting("deepl_plan") or "free"
-                client = DeepLClientAdapter(api_key=self.api_key, timeout=10, plan=plan)
+                client = DeepLClientAdapter(api_key=self.api_key, timeout=10, plan=self.deepl_plan)
                 response = client.chat.completions.create(
                     model=get_deepl_identifier(),
                     messages=[{"role": "user", "content": "Hello"}],
                     target_lang="DE"
                 )
                 if response and response.choices and response.choices[0].message.content:
-                    self.finished.emit(True, "", [get_deepl_identifier()], "api")
+                    self.finished.emit(True, "")
                 else:
-                    self.finished.emit(False, "DeepL test failed: empty response", [], "api")
+                    self.finished.emit(False, "DeepL test failed: empty response")
             else:
                 # Existing behavior for OpenAI/Google
                 api_manager = get_api_manager()
@@ -177,35 +177,28 @@ class ApiTestWorker(QObject):
                     provider=provider_enum, temp_api_key=self.api_key
                 )
                 if source in ("error", "unconfigured"):
-                    self.finished.emit(False, "API error or invalid key", [], "")
+                    self.finished.emit(False, "API error or invalid key")
                 elif not models:
-                    self.finished.emit(False, "No models available for this API key", [], "")
+                    self.finished.emit(False, "No models available for this API key")
                 else:
-                    self.finished.emit(True, "", models, source)
+                    self.finished.emit(True, "")
         except Exception as e:
             if self.provider == "deepl":
-                self.finished.emit(False, f"DeepL test failed: {str(e)}", [], "api")
+                self.finished.emit(False, f"DeepL test failed: {str(e)}")
             else:
-                self.finished.emit(False, f"Connection error: {str(e)}", [], "")
+                self.finished.emit(False, f"Connection error: {str(e)}")
 
 
 class ModelListWorker(QObject):
     """Worker for fetching the available model list asynchronously."""
 
-    finished = Signal(str, list, str, int, object)  # provider, models, source, generation, selected model
+    finished = Signal(list, str, int)  # models, source, request
 
-    def __init__(
-        self,
-        provider: str,
-        temp_api_key: Optional[str] = None,
-        generation: int = 0,
-        model_to_select: Optional[str] = None,
-    ):
+    def __init__(self, provider: str, temp_api_key: Optional[str], request: int):
         super().__init__()
         self.provider = provider
         self.temp_api_key = temp_api_key
-        self.generation = generation
-        self.model_to_select = model_to_select
+        self.request = request
 
     def run(self):
         """Fetch models and emit the result with its request metadata."""
@@ -217,22 +210,10 @@ class ModelListWorker(QObject):
                 provider=APIProvider(self.provider),
                 temp_api_key=self.temp_api_key,
             )
-            self.finished.emit(
-                self.provider,
-                list(models),
-                source,
-                self.generation,
-                self.model_to_select,
-            )
+            self.finished.emit(list(models), source, self.request)
         except Exception as e:
             logger.exception(f"Model list fetch failed for {self.provider}: {e}")
-            self.finished.emit(
-                self.provider,
-                [],
-                "error",
-                self.generation,
-                self.model_to_select,
-            )
+            self.finished.emit([], "error", self.request)
 
 
 class BaseWorker(QObject):

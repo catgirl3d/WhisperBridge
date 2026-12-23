@@ -73,8 +73,8 @@ class UIService:
         logger.info(f"Opening settings, tab={tab_title!r}")
         if self.settings_dialog is None:
             self.settings_dialog = SettingsDialog(app=self.app)
-
-        self.settings_dialog._load_settings(settings=config_service.get_settings())
+        elif not self.settings_dialog.isVisible():
+            self.settings_dialog.load_settings()
         if tab_title:
             self.settings_dialog.select_tab_by_title(tab_title)
 
