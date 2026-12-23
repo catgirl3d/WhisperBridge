@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from whisperbridge.core.api_manager import get_api_manager
-from whisperbridge.core.api_manager.errors import APIErrorType
+from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.translation_service import get_translation_service
 
@@ -264,6 +264,19 @@ def test_request_is_repeated_after_a_dropped_connection(provider, mocker, name):
 
     assert response.success and response.translated_text == "giraffe text"
     assert [pause.args[0] for pause in sleep.call_args_list] == [1]
+
+
+@pytest.mark.parametrize("name", ["openai", "google", "deepl"])
+def test_log_names_the_reason_of_a_failed_connection(provider, mocker, loguru_caplog, name):
+    """The error of the OpenAI library itself says only "Connection error."."""
+    config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35 if name == "google" else None})
+    get_api_manager().reinitialize()
+    reason = "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"
+    mocker.patch.object(httpx.HTTPTransport, "handle_request", side_effect=httpx.ConnectError(reason))
+    mocker.patch("time.sleep")
+
+    assert translate(ENGLISH).error == APIError(APIErrorType.NETWORK, reason)
+    assert f"API request failed: network - {reason}" in [record.message for record in loguru_caplog.records]
 
 
 @pytest.mark.parametrize("request_text", [translate, style])

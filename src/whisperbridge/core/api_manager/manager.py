@@ -20,7 +20,7 @@ from tenacity import (
 from ..config import get_deepl_identifier
 from ..model_limits import get_model_max_completion_tokens
 from ...services.config_service import ConfigService
-from .errors import classify_error, is_retryable, log_network_diagnostics, requires_initialization
+from .errors import classify_error, is_retryable, requires_initialization
 from .models import ModelManager
 from .providers import ProviderRegistry
 from ..provider_catalog import APIProvider
@@ -44,7 +44,6 @@ class APIManager:
         self.config_service = config_service
         self._lock = threading.RLock()
         self._is_initialized = False
-        self._diag_logged = False  # log network/SSL diagnostics once
 
         # Initialize components
         self._providers = ProviderRegistry(config_service)
@@ -199,9 +198,6 @@ class APIManager:
             raise ValueError(f"Provider {provider.value} not configured. Please set up your API key in settings.")
 
         try:
-            if not self._diag_logged:
-                log_network_diagnostics()
-                self._diag_logged = True
             start_time = time.time()
             response = client.chat.completions.create(**kwargs)
             request_time = time.time() - start_time

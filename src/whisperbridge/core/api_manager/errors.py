@@ -1,5 +1,5 @@
 """
-Error handling and diagnostics for the API Manager package.
+Error handling for the API Manager package.
 
 This module contains:
 - APIErrorType enum for categorizing errors
@@ -7,21 +7,14 @@ This module contains:
 - requires_initialization decorator
 - classify_error function for error classification
 - is_retryable function for the retry decision
-- log_network_diagnostics function for network debugging
 """
 
-import importlib
-import os
-import platform
-import sys
 from dataclasses import dataclass
 from enum import Enum
 from functools import wraps
-from typing import Any, Dict, Optional
 
 import httpx
 import openai
-from loguru import logger
 
 
 class APIErrorType(str, Enum):
@@ -90,7 +83,10 @@ def _error_type(error: Exception) -> APIErrorType:
 
 
 def classify_error(error: Exception) -> APIError:
-    return APIError(_error_type(error), str(error) or type(error).__name__)
+    reason = error
+    if isinstance(error, openai.APIConnectionError) and error.__cause__:
+        reason = error.__cause__  # the error itself says only "Connection error."
+    return APIError(_error_type(error), str(reason) or type(reason).__name__)
 
 
 def is_retryable(error: Exception) -> bool:
@@ -102,64 +98,10 @@ def is_retryable(error: Exception) -> bool:
     )
 
 
-def log_network_diagnostics(url: Optional[str] = None, error: Optional[Exception] = None) -> None:
-    """
-    Log one-shot diagnostics to investigate crashes in frozen builds.
-
-    Args:
-        url: Optional URL that was being accessed.
-        error: Optional error that occurred.
-    """
-    try:
-        info: Dict[str, Any] = {
-            "frozen": getattr(sys, "frozen", False),
-            "meipass": getattr(sys, "_MEIPASS", None),
-            "python": sys.version,
-            "platform": platform.platform(),
-            "executable": getattr(sys, "executable", None),
-            "SSL_CERT_FILE": os.environ.get("SSL_CERT_FILE"),
-            "REQUESTS_CA_BUNDLE": os.environ.get("REQUESTS_CA_BUNDLE"),
-        }
-        if url:
-            info["url"] = url
-        if error:
-            info["error"] = str(error)
-
-        # certifi
-        try:
-            import certifi  # type: ignore
-            info["certifi.where"] = certifi.where()
-            info["certifi.file"] = getattr(certifi, "__file__", None)
-        except Exception as e:
-            info["certifi.error"] = str(e)
-
-        def _mod_info(name: str) -> Dict[str, Any]:
-            try:
-                m = importlib.import_module(name)
-                return {
-                    "file": getattr(m, "__file__", None),
-                    "version": getattr(m, "__version__", None),
-                }
-            except Exception as ex:
-                return {"error": str(ex)}
-
-        # Critical runtime modules
-        info["openai"] = _mod_info("openai")
-        info["httpx"] = _mod_info("httpx")
-        info["httpcore"] = _mod_info("httpcore")
-        info["h11"] = _mod_info("h11")
-        info["pydantic_core"] = _mod_info("pydantic_core")
-
-        logger.debug(f"Network diagnostics: {info}")
-    except Exception as e:
-        logger.debug(f"Failed to log network diagnostics: {e}")
-
-
 __all__ = [
     "APIErrorType",
     "APIError",
     "requires_initialization",
     "classify_error",
     "is_retryable",
-    "log_network_diagnostics",
 ]
