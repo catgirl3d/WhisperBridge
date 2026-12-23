@@ -88,59 +88,73 @@ print(f"[WhisperBridge.spec] BUILD_MODE: {build_mode}")
 print(f"[WhisperBridge.spec] USE_UPX: {use_upx}")
 print("=====================================================")
 
-if ocr_enabled:
-    # OCR-enabled build: minimal excludes (keep OCR/ML stacks)
-    excludes = [
-        # Unused Qt modules (keep only Core/Gui/Widgets/Concurrent if actually used)
-        'PySide6.Qt3DCore',
-        'PySide6.Qt3DRender',
-        'PySide6.Qt3DInput',
-        'PySide6.QtCharts',
-        'PySide6.QtDataVisualization',
-        'PySide6.QtMultimedia',
-        'PySide6.QtMultimediaWidgets',
-        'PySide6.QtNetworkAuth',
-        'PySide6.QtNfc',
-        'PySide6.QtPositioning',
-        'PySide6.QtPrintSupport',
-        'PySide6.QtQml',
-        'PySide6.QtQuick',
-        'PySide6.QtQuickControls2',
-        'PySide6.QtQuickWidgets',
-        'PySide6.QtRemoteObjects',
-        'PySide6.QtSensors',
-        'PySide6.QtSerialPort',
-        'PySide6.QtSql',
-        'PySide6.QtStateMachine',
-        'PySide6.QtSvg',
-        'PySide6.QtTest',
-        'PySide6.QtTextToSpeech',
-        'PySide6.QtWebChannel',
-        'PySide6.QtWebEngineCore',
-        'PySide6.QtWebEngineQuick',
-        'PySide6.QtWebEngineWidgets',
-        'PySide6.QtWebSockets',
-        'PySide6.QtXml',
-        'PySide6.QtXmlPatterns',
-        'PySide6.QtHelp',
-        'PySide6.QtLocation',
-        'PySide6.QtBluetooth',
-        'PySide6.QtConcurrent',
-        'PySide6.QtDBus',
-        'PySide6.QtOpenGL',
-        'PySide6.QtOpenGLWidgets',
-        # Google/Cloud stacks (OpenAI-only slim)
-        'google.cloud',
-    ]
+excludes = [
+    # Unused Qt modules (keep only Core/Gui/Widgets/Concurrent if actually used)
+    'PySide6.Qt3DCore',
+    'PySide6.Qt3DRender',
+    'PySide6.Qt3DInput',
+    'PySide6.QtCharts',
+    'PySide6.QtDataVisualization',
+    'PySide6.QtMultimedia',
+    'PySide6.QtMultimediaWidgets',
+    'PySide6.QtNetworkAuth',
+    'PySide6.QtNfc',
+    'PySide6.QtPositioning',
+    'PySide6.QtPrintSupport',
+    'PySide6.QtQml',
+    'PySide6.QtQuick',
+    'PySide6.QtQuickControls2',
+    'PySide6.QtQuickWidgets',
+    'PySide6.QtRemoteObjects',
+    'PySide6.QtSensors',
+    'PySide6.QtSerialPort',
+    'PySide6.QtSql',
+    'PySide6.QtStateMachine',
+    'PySide6.QtSvg',
+    'PySide6.QtTest',
+    'PySide6.QtTextToSpeech',
+    'PySide6.QtWebChannel',
+    'PySide6.QtWebEngineCore',
+    'PySide6.QtWebEngineQuick',
+    'PySide6.QtWebEngineWidgets',
+    'PySide6.QtWebSockets',
+    'PySide6.QtXml',
+    'PySide6.QtXmlPatterns',
+    'PySide6.QtHelp',
+    'PySide6.QtLocation',
+    'PySide6.QtBluetooth',
+    'PySide6.QtConcurrent',
+    'PySide6.QtDBus',
+    'PySide6.QtOpenGL',
+    'PySide6.QtOpenGLWidgets',
+    # Google/Cloud stacks (OpenAI-only slim)
+    'google.cloud',
+]
 
-    # OCR-enabled DROP_DIR_CONTAINS (keep OCR/ML stacks)
-    DROP_DIR_CONTAINS = [
-        '/pyside6/translations/',
-        '/qt/translations/',
-        '/pyside6/qml/',
-        '/qt/qml/',
-        '/site-packages/google/',
-        '/googleapiclient/',
+DROP_DIR_CONTAINS = [
+    '/pyside6/translations/',
+    '/qt/translations/',
+    '/pyside6/qml/',
+    '/qt/qml/',
+    '/site-packages/google/',
+    '/googleapiclient/',
+]
+
+DROP_BIN_BASENAMES = {
+    'qt6network.dll',
+    'qt6opengl.dll',
+    'qt6openglwidgets.dll',
+    'qt6quick.dll',
+    'qt6virtualkeyboard.dll',
+    'qtnetwork.pyd',
+    'opengl32sw.dll',
+    'qt6pdf.dll',
+    '_avif.cp313-win_amd64.pyd',
+}
+
+# Dropped only from the OCR build
+if ocr_enabled:
+    DROP_DIR_CONTAINS += [
         #'grpc/_cython/_credentials',
         '/tzdata/',
         '/mypy/',
@@ -150,90 +164,10 @@ if ocr_enabled:
         '/setuptools-80.9.0.dist-info/',
         '/PySide6/plugins/imageformats',
     ]
-
-    # OCR-enabled DROP_BIN_BASENAMES
-    DROP_BIN_BASENAMES = {
-        'qt6network.dll',
-        'qt6opengl.dll',
-        'qt6openglwidgets.dll',
-        'qt6quick.dll',
-        'qt6virtualkeyboard.dll',
-        'qtnetwork.pyd',
-        'opengl32sw.dll',
-        'qt6pdf.dll',
-        '_avif.cp313-win_amd64.pyd',
+    DROP_BIN_BASENAMES |= {
         'Qt6Svg.dll',
         '_avif.cp312-win_amd64.pyd',
         '_imagingft.cp312-win_amd64.pyd',
-    }
-
-else:
-    # OCR-disabled build: exclude OCR/ML stacks
-    excludes = [
-        # Unused Qt modules (keep only Core/Gui/Widgets/Concurrent if actually used)
-        'PySide6.Qt3DCore',
-        'PySide6.Qt3DRender',
-        'PySide6.Qt3DInput',
-        'PySide6.QtCharts',
-        'PySide6.QtDataVisualization',
-        'PySide6.QtMultimedia',
-        'PySide6.QtMultimediaWidgets',
-        'PySide6.QtNetworkAuth',
-        'PySide6.QtNfc',
-        'PySide6.QtPositioning',
-        'PySide6.QtPrintSupport',
-        'PySide6.QtQml',
-        'PySide6.QtQuick',
-        'PySide6.QtQuickControls2',
-        'PySide6.QtQuickWidgets',
-        'PySide6.QtRemoteObjects',
-        'PySide6.QtSensors',
-        'PySide6.QtSerialPort',
-        'PySide6.QtSql',
-        'PySide6.QtStateMachine',
-        'PySide6.QtSvg',
-        'PySide6.QtTest',
-        'PySide6.QtTextToSpeech',
-        'PySide6.QtWebChannel',
-        'PySide6.QtWebEngineCore',
-        'PySide6.QtWebEngineQuick',
-        'PySide6.QtWebEngineWidgets',
-        'PySide6.QtWebSockets',
-        'PySide6.QtXml',
-        'PySide6.QtXmlPatterns',
-        'PySide6.QtHelp',
-        'PySide6.QtLocation',
-        'PySide6.QtBluetooth',
-        'PySide6.QtConcurrent',
-        'PySide6.QtDBus',
-        'PySide6.QtOpenGL',
-        'PySide6.QtOpenGLWidgets',
-
-        # Google/Cloud stacks (OpenAI-only slim)
-        'google.cloud',
-    ]
-
-    # OCR-disabled DROP_DIR_CONTAINS (exclude OCR/ML stacks)
-    DROP_DIR_CONTAINS = [
-        '/pyside6/translations/',
-        '/qt/translations/',
-        '/pyside6/qml/',
-        '/qt/qml/',
-        '/site-packages/google/',
-        '/googleapiclient/',
-    ]
-
-    # OCR-disabled DROP_BIN_BASENAMES
-    DROP_BIN_BASENAMES = {
-        'qt6network.dll',
-        'qt6opengl.dll',
-        'qt6openglwidgets.dll',
-        'qt6quick.dll',
-        'qt6virtualkeyboard.dll',
-        'qtnetwork.pyd',
-        'opengl32sw.dll',
-        'qt6pdf.dll',
-        '_avif.cp313-win_amd64.pyd',
     }
 
 # Common DROP_BIN_GLOBS for both builds
