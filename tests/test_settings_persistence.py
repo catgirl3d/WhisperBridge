@@ -1,7 +1,9 @@
 """Tests for loading, saving and announcing settings. Storage is isolated in conftest.py."""
 
+import io
 import json
 import os
+import sys
 from unittest.mock import Mock
 
 import keyring
@@ -260,6 +262,37 @@ def test_problems_found_while_loading_settings_reach_the_log_file(settings_file,
     logger.remove()  # flush and close the file
 
     assert "settings.json is damaged" in (tmp_path / "whisperbridge.log").read_text(encoding="utf-8")
+
+
+def test_unhandled_exception_reaches_both_logs_without_api_keys(tmp_path, monkeypatch):
+    """Tracebacks must not print variables, and braces in the text must not break the logger."""
+    import main
+
+    monkeypatch.setattr(logger_module, "get_log_path", lambda: tmp_path)
+    monkeypatch.setattr(main, "_get_crash_log_path", lambda: tmp_path / "crash.log")
+    console = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", console)
+    config_service = ConfigService()
+    config_service.set_setting("log_to_file", True)
+    logger_module.setup_logging(config_service)
+
+    def send_request(api_key):
+        raise RuntimeError("Error code: 401 - {'error': 'denied'}", len(api_key))
+
+    try:
+        send_request("sk-" + "secret" * 8)
+    except RuntimeError:
+        main.log_unhandled(*sys.exc_info())
+    logger.remove()  # flush and close the file
+
+    for text in (
+        console.getvalue(),
+        (tmp_path / "whisperbridge.log").read_text(encoding="utf-8"),
+        (tmp_path / "crash.log").read_text(encoding="utf-8"),
+    ):
+        assert "send_request" in text
+        assert "Error code: 401 - {'error': 'denied'}" in text
+        assert "secretsecret" not in text
 
 
 def test_app_still_starts_when_api_keys_cannot_be_erased_from_json(settings_file, stored_keys, monkeypatch):

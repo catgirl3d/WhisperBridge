@@ -137,7 +137,7 @@ class CaptureOcrTranslateWorker(QObject):
             logger.info("CaptureOcrTranslateWorker run completed successfully")
 
         except Exception as e:
-            logger.error(f"Error in worker run: {e}", exc_info=True)
+            logger.exception(f"Error in worker run: {e}")
             self.finished.emit("", "", "", str(e))
 
 
@@ -225,7 +225,7 @@ class ModelListWorker(QObject):
                 self.model_to_select,
             )
         except Exception as e:
-            logger.error(f"Model list fetch failed for {self.provider}: {e}", exc_info=True)
+            logger.exception(f"Model list fetch failed for {self.provider}: {e}")
             self.finished.emit(
                 self.provider,
                 [],
@@ -300,7 +300,7 @@ def _run_translation_service_request(worker: BaseWorker, call, default_error: st
             msg = getattr(resp, "error_message", default_error)
             worker.finished.emit(False, msg)
     except Exception as e:
-        logger.error(f"{type(worker).__name__} failed: {e}", exc_info=True)
+        logger.exception(f"{type(worker).__name__} failed: {e}")
         worker.finished.emit(False, str(e))
 
 

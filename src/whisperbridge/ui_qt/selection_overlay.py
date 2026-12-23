@@ -185,9 +185,8 @@ class SelectionOverlayQt(QWidget):
                 )
 
             self._frozen_background_pixmap = pixmap
-        except Exception as e:
-            logger.warning(f"Failed to convert frozen capture to QPixmap: {e}")
-            logger.debug("Frozen background conversion error details", exc_info=True)
+        except Exception:
+            logger.exception("Failed to convert frozen capture to QPixmap")
             self._clear_frozen_background()
 
     def _draw_frozen_background(self, painter: QPainter, clip_rect: QRect | None = None):

@@ -49,8 +49,7 @@ class OCRService:
         """Unified error handling for OCR operations."""
         processing_time = time.time() - start_time
         error_msg = str(e)
-        logger.error(f"Error in {context}: {error_msg}")
-        logger.debug(f"Error details: {type(e).__name__}: {error_msg}", exc_info=True)
+        logger.exception(f"Error in {context}")
 
         return OCRResult(
             text="",

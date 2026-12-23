@@ -40,6 +40,12 @@ def log_crash(error: Exception):
         pass  # Silent fail for crash logging
 
 
+def log_unhandled(exc_type, exc, tb):
+    """Record an exception nobody caught; one raised in a Qt slot does not stop the app."""
+    log_crash(exc)
+    logger.opt(exception=(exc_type, exc, tb)).error("Unhandled exception")
+
+
 try:
     from whisperbridge.core import updater
     from whisperbridge.core.logger import logger, setup_logging
@@ -86,7 +92,7 @@ def main():
     except KeyboardInterrupt:
         logger.info("Application interrupted by user")
     except Exception as e:
-        logger.error(f"Application error: {e}")
+        logger.exception("Application error")
         log_crash(e)
         sys.exit(1)
     finally:
@@ -97,28 +103,6 @@ def main():
 
 
 if __name__ == "__main__":
-    # Route uncaught exceptions to crash.log (main and threads)
-    try:
-        def _excepthook(exc_type, exc, tb):
-            try:
-                log_crash(exc)
-            finally:
-                # Also print to stderr if available
-                traceback.print_exception(exc_type, exc, tb)
-        sys.excepthook = _excepthook
-
-        def _thread_excepthook(args):
-            try:
-                log_crash(args.exc_value)
-            finally:
-                # Also print to stderr if available
-                traceback.print_exception(args.exc_type, args.exc_value, args.exc_traceback)
-        threading.excepthook = _thread_excepthook
-    except Exception:
-        pass
-
-    try:
-        main()
-    except Exception as e:
-        log_crash(e)
-        raise
+    sys.excepthook = log_unhandled
+    threading.excepthook = lambda args: log_unhandled(args.exc_type, args.exc_value, args.exc_traceback)
+    main()

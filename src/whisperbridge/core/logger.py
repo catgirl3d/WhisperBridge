@@ -40,6 +40,7 @@ def setup_logging(config_service: ConfigService):
             "<level>{level: <8}</level> | "
             "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
             colorize=True,
+            diagnose=False,  # True would print local variables, API keys among them
         )
 
     # File logger (always enabled for frozen builds or if configured)
@@ -59,7 +60,7 @@ def setup_logging(config_service: ConfigService):
                 format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{function}:{line} - {message}",
                 enqueue=True,  # Make logging non-blocking
                 backtrace=True,
-                diagnose=True,
+                diagnose=False,
             )
         except Exception:
             # Fallback: log to null sink if file logging fails

@@ -338,7 +338,7 @@ class CopyTranslateService(QObject):
             self.result_ready.emit(text_to_translate, translated_text, auto_copy)
             log.info("Copy-translate hotkey processed successfully (simulated copy path)")
         except Exception as e:
-            log.error(f"Error in copy-translate hotkey handler: {e}", exc_info=True)
+            log.exception(f"Error in copy-translate hotkey handler: {e}")
             self.notification_service.error(f"Copy-translate error: {str(e)}", "WhisperBridge")
             # Ensure we still log performance summary on unexpected errors
             try:

@@ -115,8 +115,7 @@ class ScreenCaptureService:
             return result
 
         except Exception as e:
-            logger.error(f"Area capture failed: {e}")
-            logger.debug(f"Area capture error details: {type(e).__name__}: {str(e)}", exc_info=True)
+            logger.exception("Area capture failed")
             return CaptureResult(None, None, False, str(e))
 
     def capture_virtual_desktop(self, options: Optional[CaptureOptions] = None) -> CaptureResult:
@@ -143,8 +142,7 @@ class ScreenCaptureService:
             )
             return self.capture_area(virtual_bounds, options)
         except Exception as e:
-            logger.error(f"Virtual desktop capture failed: {e}")
-            logger.debug("Virtual desktop capture error details", exc_info=True)
+            logger.exception("Virtual desktop capture failed")
             return CaptureResult(None, None, False, str(e))
 
     def crop_captured_image(
@@ -194,8 +192,7 @@ class ScreenCaptureService:
                 success=True,
             )
         except Exception as e:
-            logger.error(f"Failed to crop captured image: {e}")
-            logger.debug("Crop captured image error details", exc_info=True)
+            logger.exception("Failed to crop captured image")
             return CaptureResult(
                 image=None,
                 rectangle=None,
@@ -324,8 +321,7 @@ class ScreenCaptureService:
 
         except Exception as e:
             capture_time = time.time() - start_time
-            logger.error(f"Selected area capture failed after {capture_time:.2f}s: {e}")
-            logger.debug(f"Capture error details: {type(e).__name__}: {str(e)}", exc_info=True)
+            logger.exception(f"Selected area capture failed after {capture_time:.2f}s")
             return CaptureResult(None, None, False, str(e))
 
     def _clamp_rectangle_to_qt_screens(self, rect: Rectangle) -> Rectangle:
@@ -482,9 +478,8 @@ class ScreenCaptureService:
             logger.debug(f"Final captured image: {image.size}, mode: {image.mode}")
             return image
 
-        except Exception as e:
-            logger.error(f"Screen capture failed: {e}")
-            logger.debug(f"Capture error details: {type(e).__name__}: {str(e)}", exc_info=True)
+        except Exception:
+            logger.exception("Screen capture failed")
             return None
 
 # Global service instance

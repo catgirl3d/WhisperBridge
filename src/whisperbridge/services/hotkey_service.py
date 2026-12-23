@@ -34,8 +34,8 @@ class HotkeyRunnable(QRunnable):
     def run(self):
         try:
             self._callback()
-        except Exception as e:
-            logger.error(f"Error executing hotkey callback for '{self._combination}': {e}")
+        except Exception:
+            logger.exception(f"Error executing hotkey callback for '{self._combination}'")
 
 
 class HotkeyService:
