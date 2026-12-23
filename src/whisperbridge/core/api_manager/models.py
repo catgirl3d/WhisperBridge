@@ -90,23 +90,6 @@ class ModelManager:
             self._models_cache[provider] = models
             return True
 
-    def clear_models_if_client_matches(self, provider: str, client) -> bool:
-        """
-        Clear a provider's cache entry only while `client` is still its active client.
-
-        Args:
-            provider: Provider identifier (e.g., "openai", "google").
-            client: The client instance whose failed request triggered the clear.
-
-        Returns:
-            True when cleared, False when credentials changed mid-request.
-        """
-        with self._cache_lock:
-            if self._providers.get_client(provider) is not client:
-                return False
-            self._models_cache.pop(provider, None)
-            return True
-
     def _get_exclude_terms(self, provider: APIProvider) -> Optional[List[str]]:
         if provider == APIProvider.OPENAI:
             return get_openai_model_excludes()
@@ -238,6 +221,9 @@ class ModelManager:
 
         Returns:
             Tuple of (models_list, source).
+
+        Raises:
+            The error of the provider's library if the request fails.
         """
         # 0. If provider is not configured and no temp key is provided, report UNCONFIGURED (ignore cache)
         if not temp_api_key:
@@ -263,18 +249,13 @@ class ModelManager:
                 logger.debug(f"No fresh cached models for {provider.value}, forcing fresh fetch.")
 
         # 2. Determine which client to use (temporary or configured)
-        client = None
-        source = ModelSource.API
         if temp_api_key:
-            try:
-                logger.debug(f"Creating temporary client for {provider.value} using provided key.")
-                client = create_client(provider, temp_api_key, timeout=10)
-                source = ModelSource.API_TEMP_KEY
-            except Exception as e:
-                logger.error(f"Failed to create temporary client: {e}")
-                return [], ModelSource.ERROR.value
+            logger.debug(f"Creating temporary client for {provider.value} using provided key.")
+            client = create_client(provider, temp_api_key, timeout=10)
+            source = ModelSource.API_TEMP_KEY
         else:
             client = self._providers.get_client(provider)
+            source = ModelSource.API
 
         # 3. If no client could be determined, exit
         if not client:
@@ -282,56 +263,45 @@ class ModelManager:
             return [], ModelSource.UNCONFIGURED.value
 
         # 4. Now, fetch models using the determined client
-        try:
-            if provider == APIProvider.OPENAI:
-                models_response = client.models.list()
-                models = self._filter_models_for_selection(
-                    provider,
-                    [model.id for model in models_response.data],
-                )
-                logger.debug(f"Filtered OpenAI chat completion models: {models}")
+        if provider == APIProvider.OPENAI:
+            models_response = client.models.list()
+            models = self._filter_models_for_selection(
+                provider,
+                [model.id for model in models_response.data],
+            )
+            logger.debug(f"Filtered OpenAI chat completion models: {models}")
 
-            elif provider == APIProvider.GOOGLE:
-                models_response = client.models.list()
-                all_models = [m.id for m in models_response.data]
-                logger.debug(f"All available GOOGLE models from API: {all_models}")
+        elif provider == APIProvider.GOOGLE:
+            models_response = client.models.list()
+            all_models = [m.id for m in models_response.data]
+            logger.debug(f"All available GOOGLE models from API: {all_models}")
 
-                # First, narrow down to Gemini prefix patterns
-                gemini_models = [
-                    m.id for m in models_response.data
-                    if m.id.lower().startswith("gemini-")
-                ]
-                # Then apply global exclusion filters (which now also handles ranking)
-                models = self.apply_filters(provider, gemini_models)
-                logger.debug(f"Filtered Gemini chat models: {models}")
+            # First, narrow down to Gemini prefix patterns
+            gemini_models = [
+                m.id for m in models_response.data
+                if m.id.lower().startswith("gemini-")
+            ]
+            # Then apply global exclusion filters (which now also handles ranking)
+            models = self.apply_filters(provider, gemini_models)
+            logger.debug(f"Filtered Gemini chat models: {models}")
 
-            elif provider == APIProvider.DEEPL:
-                models_response = client.models.list()
-                all_models = [m.id for m in models_response.data]
-                logger.debug(f"All available DEEPL models from API: {all_models}")
-                models = all_models or [get_deepl_identifier()]
-            else:
-                return [], ModelSource.ERROR.value
+        else:
+            models_response = client.models.list()
+            all_models = [m.id for m in models_response.data]
+            logger.debug(f"All available DEEPL models from API: {all_models}")
+            models = all_models or [get_deepl_identifier()]
 
-            # Cache the result for successful API calls (except temp API key usage),
-            # but only while the request still belongs to the current credentials
-            # (a concurrent reinitialize must not let an old result poison the cache).
-            # Avoid caching empty lists unless it's DeepL.
-            if source != ModelSource.API_TEMP_KEY:
-                if models or provider == APIProvider.DEEPL:
-                    if not self.cache_models_if_client_matches(provider.value, models, client):
-                        logger.debug(
-                            f"Discarding model result for {provider.value} after credentials changed."
-                        )
-            return models, source.value
-
-        except Exception as e:
-            logger.error(f"Failed to fetch models from {provider.value}: {e}")
-            # Clear cache entry for this provider to prevent caching empty/error results,
-            # unless the credentials changed mid-request or this was a temp-key fetch.
-            if source != ModelSource.API_TEMP_KEY:
-                self.clear_models_if_client_matches(provider.value, client)
-            return [], ModelSource.ERROR.value
+        # Cache the result for successful API calls (except temp API key usage),
+        # but only while the request still belongs to the current credentials
+        # (a concurrent reinitialize must not let an old result poison the cache).
+        # Avoid caching empty lists unless it's DeepL.
+        if source != ModelSource.API_TEMP_KEY:
+            if models or provider == APIProvider.DEEPL:
+                if not self.cache_models_if_client_matches(provider.value, models, client):
+                    logger.debug(
+                        f"Discarding model result for {provider.value} after credentials changed."
+                    )
+        return models, source.value
 
 
 __all__ = [

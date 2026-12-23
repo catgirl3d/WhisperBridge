@@ -7,10 +7,10 @@ This module tests model management functionality including:
 - Model filtering
 - Default model retrieval
 - Fallback model retrieval
-- Cache invalidation on API errors
 """
 
 import httpx
+import openai
 import pytest
 
 from whisperbridge.core.api_manager.models import ModelManager
@@ -191,17 +191,19 @@ class TestGetAvailableModels:
         mock_openai_client_factory.assert_called_once()
         assert model_manager.get_cached_models("openai") is None
 
-    @pytest.mark.parametrize(
-        ("provider", "key"), [(APIProvider.OPENAI, "sk-" + "a" * 48), (APIProvider.GOOGLE, "AIza" + "a" * 35)]
-    )
-    def test_check_of_a_typed_key_sends_one_request(self, model_manager, mocker, provider, key):
+    @pytest.mark.parametrize(("provider", "key", "error"), [
+        (APIProvider.OPENAI, "sk-" + "a" * 48, openai.APITimeoutError),
+        (APIProvider.GOOGLE, "AIza" + "a" * 35, httpx.ReadTimeout),
+    ])
+    def test_check_of_a_typed_key_sends_one_request(self, model_manager, mocker, provider, key, error):
         """The user is waiting: the client must not repeat the request on its own."""
         send = mocker.patch.object(
             httpx.HTTPTransport, "handle_request", autospec=True, side_effect=httpx.ReadTimeout("The read operation timed out")
         )
         mocker.patch("time.sleep")
 
-        assert model_manager.get_available_models(provider, temp_api_key=key) == ([], ModelSource.ERROR.value)
+        with pytest.raises(error):
+            model_manager.get_available_models(provider, temp_api_key=key)
 
         [call] = send.call_args_list
         request = call.args[1]
@@ -379,28 +381,6 @@ class TestApplyFilters:
         assert result == ["gpt-5.6-luna", "gpt-5.4-mini", "gpt-5.7-latest"]
 
 
-class TestCacheInvalidation:
-    """Tests for cache invalidation on API errors."""
-
-    def test_cache_invalidation_on_api_error(self, model_manager, mock_provider_registry, mocker):
-        """Test that cache is cleared on API error."""
-        # Arrange
-        model_manager._models_cache["openai"] = ["previous-model"]
-
-        mock_client = mocker.Mock()
-        mock_client.models.list.side_effect = Exception("API Error")
-        mock_provider_registry.is_provider_available.return_value = True
-        mock_provider_registry.get_client.return_value = mock_client
-
-        # Act
-        result_models, source = model_manager.get_available_models(APIProvider.OPENAI)
-
-        # Assert
-        assert result_models == []
-        assert source == ModelSource.ERROR.value
-        assert model_manager.get_cached_models("openai") is None
-
-
 class TestCredentialChangeGuard:
     """Tests for ignoring model results that belong to outdated credentials."""
 
@@ -425,24 +405,6 @@ class TestCredentialChangeGuard:
         assert model_manager.get_cached_models("openai") is None
         assert model_manager.get_cached_models("google") == ["gemini-2.0-flash"]
 
-    def test_clear_models_if_client_matches_clears_when_client_is_current(self, model_manager, mock_provider_registry, mocker):
-        model_manager._models_cache["openai"] = ["gpt-5.4-mini"]
-        client = mock_provider_registry.get_client.return_value
-
-        cleared = model_manager.clear_models_if_client_matches("openai", client)
-
-        assert cleared is True
-        assert model_manager.get_cached_models("openai") is None
-
-    def test_clear_models_if_client_matches_keeps_cache_when_credentials_changed(self, model_manager, mock_provider_registry, mocker):
-        model_manager._models_cache["openai"] = ["fresh-model"]
-        mock_provider_registry.get_client.return_value = mocker.Mock()
-
-        cleared = model_manager.clear_models_if_client_matches("openai", mocker.Mock())
-
-        assert cleared is False
-        assert model_manager.get_cached_models("openai") == ["fresh-model"]
-
     def test_result_from_old_client_is_not_cached_after_rebind(
         self, model_manager, mock_provider_registry, mocker
     ):
@@ -463,42 +425,3 @@ class TestCredentialChangeGuard:
         assert result_models == ["gpt-5.4-mini"]
         assert source == ModelSource.API.value
         assert model_manager.get_cached_models("openai") is None
-
-    def test_error_path_does_not_wipe_current_cache_after_rebind(
-        self, model_manager, mock_provider_registry, mocker
-    ):
-        """A stale failing fetch must not clear a fresh entry from new credentials."""
-        model_manager._models_cache["openai"] = ["fresh-model"]
-        mock_client = mocker.Mock()
-
-        def fetch_models():
-            mock_provider_registry.get_client.return_value = mocker.Mock()
-            raise Exception("stale request failed")
-
-        mock_client.models.list.side_effect = fetch_models
-        mock_provider_registry.get_client.return_value = mock_client
-
-        result_models, source = model_manager.get_available_models(APIProvider.OPENAI)
-
-        assert result_models == []
-        assert source == ModelSource.ERROR.value
-        assert model_manager.get_cached_models("openai") == ["fresh-model"]
-
-    def test_temp_key_failure_keeps_cached_list(self, model_manager, mock_provider_registry, mocker):
-        """A failed temp-key check is a credential probe and must not clear cache."""
-        model_manager._models_cache["openai"] = ["gpt-5.4-mini"]
-        mock_client = mocker.Mock()
-        mock_client.models.list.side_effect = Exception("bad temp key")
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.openai.OpenAI",
-            return_value=mock_client,
-        )
-
-        result_models, source = model_manager.get_available_models(
-            APIProvider.OPENAI,
-            temp_api_key="sk-temp123",
-        )
-
-        assert result_models == []
-        assert source == ModelSource.ERROR.value
-        assert model_manager.get_cached_models("openai") == ["gpt-5.4-mini"]

@@ -140,10 +140,8 @@ class TestAPIManagerIntegration:
         mock_client.models.list.side_effect = Exception("API Down")
         manager2 = APIManager(mock_config_service)
         manager2.initialize()
-        models2, source2 = manager2.get_available_models_sync(APIProvider.OPENAI)
-        
-        assert models2 == []
-        assert source2 == "error"
+        with pytest.raises(Exception, match="API Down"):
+            manager2.get_available_models_sync(APIProvider.OPENAI)
 
     def test_concurrent_translation_requests(self, api_manager, config_openai, mock_openai_client):
         """Test handling multiple concurrent requests."""

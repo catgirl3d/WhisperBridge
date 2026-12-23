@@ -98,40 +98,27 @@ class ApiTestWorker(QObject):
         self.deepl_plan = deepl_plan
 
     def run(self):
-        """Test the API key by delegating to APIManager with a temporary key."""
+        """Test the API key by sending a request with it."""
         try:
             if self.provider == "deepl":
-                # Special handling for DeepL: perform a real translation request
+                # DeepL has no list of models to ask for
                 client = DeepLClientAdapter(api_key=self.api_key, timeout=10, plan=self.deepl_plan)
-                response = client.chat.completions.create(
-                    model=get_deepl_identifier(),
-                    messages=[{"role": "user", "content": "Hello"}],
-                    target_lang="DE"
+                client.chat.completions.create(
+                    model=get_deepl_identifier(), messages=[{"role": "user", "content": "Hello"}], target_lang="DE"
                 )
-                if response and response.choices and response.choices[0].message.content:
-                    self.finished.emit(True, "")
-                else:
-                    self.finished.emit(False, "DeepL test failed: empty response")
+                error = ""
             else:
-                # Existing behavior for OpenAI/Google
                 api_manager = get_api_manager()
                 if not api_manager.is_initialized():
                     api_manager.initialize()
-                provider_enum = APIProvider(self.provider)
-                models, source = api_manager.get_available_models_sync(
-                    provider=provider_enum, temp_api_key=self.api_key
+                models, _ = api_manager.get_available_models_sync(
+                    provider=APIProvider(self.provider), temp_api_key=self.api_key
                 )
-                if source in ("error", "unconfigured"):
-                    self.finished.emit(False, "API error or invalid key")
-                elif not models:
-                    self.finished.emit(False, "No models available for this API key")
-                else:
-                    self.finished.emit(True, "")
+                error = "" if models else "No models available for this API key"
         except Exception as e:
-            if self.provider == "deepl":
-                self.finished.emit(False, f"DeepL test failed: {str(e)}")
-            else:
-                self.finished.emit(False, f"Connection error: {str(e)}")
+            error = classify_error(e).message
+            logger.exception(f"Test of the {self.provider} key failed: {error}")
+        self.finished.emit(not error, error)
 
 
 class ModelListWorker(QObject):
@@ -157,7 +144,7 @@ class ModelListWorker(QObject):
             )
             self.finished.emit(list(models), source, self.request)
         except Exception as e:
-            logger.exception(f"Model list fetch failed for {self.provider}: {e}")
+            logger.exception(f"Failed to fetch models from {self.provider}: {classify_error(e).message}")
             self.finished.emit([], "error", self.request)
 
 

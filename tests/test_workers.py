@@ -69,25 +69,6 @@ class TestWorkers:
         )
         mock_api.initialize.assert_not_called()
 
-    def test_api_test_worker_error(self, qapp, mocker):
-        """Test ApiTestWorker reports failure through its terminal signal."""
-        mock_get_api = mocker.patch('whisperbridge.ui_qt.workers.get_api_manager')
-        mock_api = Mock()
-        mock_api.is_initialized.return_value = True
-        mock_api.get_available_models_sync.return_value = ([], 'error')
-        mock_get_api.return_value = mock_api
-
-        worker = ApiTestWorker('openai', 'sk-test', 'free')
-        results = []
-        worker.finished.connect(lambda *args: results.append(list(args)))
-        worker.run()
-
-        assert results == [[False, 'API error or invalid key']]
-        mock_api.get_available_models_sync.assert_called_once_with(
-            provider=APIProvider.OPENAI, temp_api_key='sk-test'
-        )
-        mock_api.initialize.assert_not_called()
-
     def test_api_test_worker_uses_the_given_deepl_plan(self, qapp, mocker):
         """The plan chosen in the form is tested, not the saved one ('free' by default)."""
         client_class = mocker.patch("whisperbridge.ui_qt.workers.DeepLClientAdapter")
@@ -197,3 +178,48 @@ class TestWorkers:
         assert not cancelled()
         worker.request_cancel()
         assert cancelled()
+
+
+NO_INTERNET = "[Errno 11001] getaddrinfo failed"
+OPENAI_KEY = "sk-" + "a" * 48
+
+
+@pytest.fixture
+def no_internet(provider, monkeypatch):
+    def fail(_transport, _request):
+        raise httpx.ConnectError(NO_INTERNET)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fail)
+
+
+def result_of(worker):
+    results = []
+    worker.finished.connect(lambda *args: results.append(args))
+    worker.run()
+    [result] = results
+    return result
+
+
+@pytest.mark.parametrize("name, key, reason", [
+    ("openai", OPENAI_KEY, "the key was revoked"),
+    ("google", "AIza" + "a" * 35, "the key was revoked"),
+    ("deepl", "12345678-1234-1234-1234-123456789012:fx", "403 Forbidden"),
+])
+def test_api_test_says_why_the_key_was_rejected(qapp, provider, name, key, reason):
+    provider.status = 403
+    provider.error = {"code": 403, "message": "the key was revoked", "status": "PERMISSION_DENIED"}
+
+    success, message = result_of(ApiTestWorker(name, key, "free"))
+
+    assert not success
+    assert reason in message
+
+
+def test_api_test_says_that_there_is_no_connection(qapp, no_internet, loguru_caplog):
+    assert result_of(ApiTestWorker("openai", OPENAI_KEY, "free")) == (False, NO_INTERNET)
+    assert f"Test of the openai key failed: {NO_INTERNET}" in loguru_caplog.text
+
+
+def test_model_list_logs_why_it_failed(qapp, no_internet, loguru_caplog):
+    assert result_of(ModelListWorker("openai", None, 4)) == ([], "error", 4)
+    assert f"Failed to fetch models from openai: {NO_INTERNET}" in loguru_caplog.text

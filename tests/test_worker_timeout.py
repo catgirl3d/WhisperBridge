@@ -616,20 +616,3 @@ class TestApiTestWorker:
         
         assert finished_spy.count() == 1
         assert finished_spy.at(0) == [False, "No models available for this API key"]
-    
-    def test_api_test_worker_unconfigured(self, qtbot, mocker):
-        """Test API test worker handles unconfigured provider."""
-        # Patch where the function is imported and used, not where it's defined
-        mock_get_api = mocker.patch('whisperbridge.ui_qt.workers.get_api_manager')
-        mock_api = Mock()
-        mock_api.is_initialized.return_value = False
-        mock_api.get_available_models_sync.return_value = ([], 'unconfigured')
-        mock_get_api.return_value = mock_api
-        
-        worker = ApiTestWorker("openai", "valid-key", "free")
-        finished_spy = QSignalSpy(worker.finished)
-        
-        worker.run()
-        
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0) == [False, "API error or invalid key"]
