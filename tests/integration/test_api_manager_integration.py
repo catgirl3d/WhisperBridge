@@ -19,7 +19,7 @@ class TestAPIManagerIntegration:
 
         # 2. Make request
         messages = [{"role": "user", "content": "Hello"}]
-        response, model = api_manager.make_translation_request(
+        response = api_manager.make_translation_request(
             messages=messages,
             model_hint="gpt-5.4-mini"
         )
@@ -27,7 +27,6 @@ class TestAPIManagerIntegration:
         # 3. Extract text
         text = api_manager.extract_text_from_response(response)
         assert text == "Test response"
-        assert model == "gpt-5.4-mini"
 
         call_args = mock_openai_client.chat.completions.create.call_args
         assert call_args is not None
@@ -42,14 +41,13 @@ class TestAPIManagerIntegration:
         assert api_manager.is_initialized() is True
 
         messages = [{"role": "user", "content": "Hello"}]
-        response, model = api_manager.make_translation_request(
+        response = api_manager.make_translation_request(
             messages=messages,
             model_hint="gemini-2.5-flash"
         )
 
         text = api_manager.extract_text_from_response(response)
         assert text == "Test response"
-        assert model == "gemini-2.5-flash"
 
         call_args = mock_google_client.chat.completions.create.call_args
         assert call_args is not None
@@ -64,15 +62,13 @@ class TestAPIManagerIntegration:
         assert api_manager.is_initialized() is True
 
         messages = [{"role": "user", "content": "Hello"}]
-        response, model = api_manager.make_translation_request(
+        response = api_manager.make_translation_request(
             messages=messages,
-            model_hint="deepl-translate",
             target_lang="DE"
         )
 
         text = api_manager.extract_text_from_response(response)
         assert text == "Translated text"
-        assert model == "deepl-translate"
 
         mock_deepl_client.patch.assert_called_once()
         deepl_kwargs = mock_deepl_client.patch.call_args.kwargs
@@ -81,7 +77,7 @@ class TestAPIManagerIntegration:
         assert deepl_kwargs["plan"] == "pro"
 
         create_kwargs = mock_deepl_client.client.chat.completions.create.call_args.kwargs
-        assert create_kwargs["model"] == "deepl-translate"
+        assert "model" not in create_kwargs
         assert create_kwargs["messages"] == messages
         assert create_kwargs["target_lang"] == "DE"
 
@@ -151,7 +147,7 @@ class TestAPIManagerIntegration:
         errors = []
         def make_call():
             try:
-                resp, _ = api_manager.make_translation_request(
+                resp = api_manager.make_translation_request(
                     messages=[{"role": "user", "content": "Hi"}],
                     model_hint="gpt-5.4-mini"
                 )

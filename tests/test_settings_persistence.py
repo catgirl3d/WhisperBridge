@@ -95,6 +95,7 @@ def test_settings_written_by_older_versions_are_loaded(settings_file):
             "llm_temperature_translation": 0.2,  # removed
             "openai_reasoning_effort": "auto",  # renamed value
             "translator_font_size": 17,
+            "deepl_identifier": "deepl-translate",  # removed
         }),
         encoding="utf-8",
     )

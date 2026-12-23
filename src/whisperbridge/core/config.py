@@ -168,7 +168,6 @@ class Settings(BaseSettings):
         default=None, description="DeepL API key (stored securely)"
     )
     deepl_plan: str = Field(default="free", description="DeepL plan type ('free' or 'pro')")
-    deepl_identifier: str = Field(default="deepl-translate", description="DeepL model identifier for API compatibility")
     api_provider: str = Field(default="openai", description="API provider")
     openai_model: str = Field(
         default=OPENAI_MODEL_POLICY.default_model,
@@ -354,12 +353,6 @@ class Settings(BaseSettings):
         if v.upper() not in valid_levels:
             raise ValueError(f"Invalid log level: {v}. Must be one of {valid_levels}")
         return v.upper()
-
-# Provider capability constants and helpers (centralize DeepL specifics)
-def get_deepl_identifier() -> str:
-    """Get the DeepL identifier from settings."""
-    from ..services.config_service import config_service
-    return config_service.get_setting("deepl_identifier")
 
 
 def get_google_model_excludes() -> List[str]:

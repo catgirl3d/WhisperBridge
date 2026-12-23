@@ -272,9 +272,10 @@ def test_client_uses_the_key_and_the_timeout_from_the_settings(mocker, provider)
     send = mocker.patch.object(httpx.HTTPTransport, "handle_request", autospec=True, side_effect=httpx.ConnectTimeout("stop"))
     registry = ProviderRegistry(config_service)
     registry.initialize_all()
+    model = {} if provider == APIProvider.DEEPL else {"model": "m"}
 
     with pytest.raises((openai.APITimeoutError, httpx.ConnectTimeout)):
-        registry.get_client(provider).chat.completions.create(model="m", messages=[{"role": "user", "content": "hi"}])
+        registry.get_client(provider).chat.completions.create(messages=[{"role": "user", "content": "hi"}], **model)
 
     [call] = send.call_args_list
     request = call.args[1]

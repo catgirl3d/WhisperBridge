@@ -14,7 +14,6 @@ from loguru import logger
 
 from ..config import (
     filter_openai_model_selection,
-    get_deepl_identifier,
     get_google_model_excludes,
     get_openai_model_excludes,
 )
@@ -85,13 +84,6 @@ class ModelManager:
         with self._cache_lock:
             if self._providers.get_client(provider) is client:
                 self._models_cache[provider] = models
-
-    def _get_exclude_terms(self, provider: APIProvider) -> Optional[List[str]]:
-        if provider == APIProvider.OPENAI:
-            return get_openai_model_excludes()
-        if provider == APIProvider.GOOGLE:
-            return get_google_model_excludes()
-        return None
 
     def _is_excluded(self, model_id: str, exclude_terms: List[str]) -> bool:
         lowered = model_id.lower()
@@ -183,24 +175,15 @@ class ModelManager:
             Filtered list of model IDs.
         """
         if provider == APIProvider.OPENAI:
-            model_ids = [
-                model_id
-                for model_id in model_ids
-                if model_id.lower().startswith(("gpt-", "chatgpt-"))
+            exclude_terms = get_openai_model_excludes()
+            models = [
+                m for m in model_ids
+                if m.lower().startswith(("gpt-", "chatgpt-")) and not self._is_excluded(m, exclude_terms)
             ]
+            return self._sort_openai_models(models)
 
-        exclude_terms = self._get_exclude_terms(provider)
-        if exclude_terms is None:
-            return model_ids
-
-        filtered = [m for m in model_ids if not self._is_excluded(m, exclude_terms)]
-
-        if provider == APIProvider.OPENAI:
-            return self._sort_openai_models(filtered)
-        if provider == APIProvider.GOOGLE:
-            return self._sort_google_models(filtered)
-
-        return filtered
+        exclude_terms = get_google_model_excludes()
+        return self._sort_google_models([m for m in model_ids if not self._is_excluded(m, exclude_terms)])
 
     def get_available_models(
         self,
@@ -231,11 +214,10 @@ class ModelManager:
         # 1. Check cache first, but only if not using a temporary key
         if not temp_api_key:
             cached_models = self.get_cached_models(provider.value)
-            # Only use cache if NOT empty (unless it's DeepL which has a virtual model)
-            if cached_models or provider == APIProvider.DEEPL:
+            if cached_models:
                 logger.debug(f"Using cached models for {provider.value}")
                 # Apply global filters to cached data to ensure any newly added exclusions take effect
-                filtered_models = self._filter_models_for_selection(provider, cached_models or [])
+                filtered_models = self._filter_models_for_selection(provider, cached_models)
                 if filtered_models:
                     return filtered_models, ModelSource.CACHE.value
                 logger.info(
@@ -267,7 +249,7 @@ class ModelManager:
             )
             logger.debug(f"Filtered OpenAI chat completion models: {models}")
 
-        elif provider == APIProvider.GOOGLE:
+        else:
             models_response = client.models.list()
             all_models = [m.id for m in models_response.data]
             logger.debug(f"All available GOOGLE models from API: {all_models}")
@@ -280,12 +262,6 @@ class ModelManager:
             # Then apply global exclusion filters (which now also handles ranking)
             models = self.apply_filters(provider, gemini_models)
             logger.debug(f"Filtered Gemini chat models: {models}")
-
-        else:
-            models_response = client.models.list()
-            all_models = [m.id for m in models_response.data]
-            logger.debug(f"All available DEEPL models from API: {all_models}")
-            models = all_models or [get_deepl_identifier()]
 
         self.cache_models_if_client_matches(provider.value, models, client)
         return models, source.value

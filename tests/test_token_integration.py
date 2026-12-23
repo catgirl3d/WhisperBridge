@@ -59,7 +59,7 @@ class TestAPIManagerTokenIntegration:
         ]
         
         # Call vision request
-        response, model = api_manager.make_vision_request(messages, "gpt-5.6-luna")
+        api_manager.make_vision_request(messages, "gpt-5.6-luna")
         
         # Verify adapter was called
         assert mock_client.chat.completions.create.called
@@ -96,7 +96,7 @@ class TestTranslationRequestTokenIntegration:
         ]
         
         # Call translation request
-        response, model = api_manager.make_translation_request(messages, "gpt-5.4-mini")
+        api_manager.make_translation_request(messages, "gpt-5.4-mini")
         
         # Verify adapter was called with max_completion_tokens
         assert mock_client.chat.completions.create.called
@@ -172,7 +172,7 @@ class TestTranslationRequestTokenIntegration:
         ]
         
         # Call translation request
-        response, model = api_manager.make_translation_request(messages, "gpt-5.4-mini")
+        api_manager.make_translation_request(messages, "gpt-5.4-mini")
         
         # Verify max_completion_tokens is within model limits
         call_args = mock_client.chat.completions.create.call_args
@@ -211,20 +211,7 @@ class TestAPIManagerHelperMethods:
         with pytest.raises(RuntimeError):
             api_manager._resolve_provider()
 
-    def test_resolve_model_deepl_fallback(self, api_manager, mocker):
-        """Test that DeepL model resolution falls back to the configured pseudo-model."""
-        sentinel = "deepl-test-sentinel"
-        get_deepl_identifier = mocker.patch(
-            "whisperbridge.core.api_manager.manager.get_deepl_identifier",
-            return_value=sentinel,
-        )
-
-        model = api_manager._resolve_model(None, APIProvider.DEEPL, missing_message="missing")
-
-        assert model == sentinel
-        get_deepl_identifier.assert_called_once_with()
-
     def test_resolve_model_llm_missing_raises(self, api_manager):
         """Test that LLM model resolution raises when model selection is empty."""
-        with pytest.raises(ValueError):
-            api_manager._resolve_model("", APIProvider.OPENAI, missing_message="missing")
+        with pytest.raises(ValueError, match="missing"):
+            api_manager._resolve_model("  ", missing_message="missing")

@@ -47,7 +47,7 @@ def fresh_certificates():
 
 
 def create(adapter, messages=MESSAGES, **kwargs):
-    return adapter.chat.completions.create(model="ignored-model", messages=messages, **kwargs)
+    return adapter.chat.completions.create(messages=messages, **kwargs)
 
 
 def form(request):

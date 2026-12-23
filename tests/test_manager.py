@@ -352,19 +352,19 @@ class TestMakeRequestSync:
 class TestTranslationRequests:
     """Tests for make_translation_request method."""
 
-    def test_make_translation_request_openai(self, initialized_openai_manager):
+    def test_make_translation_request_openai(self, initialized_openai_manager, mock_openai_client):
         """Test translation request through OpenAI."""
         messages = [{"role": "user", "content": "Translate this"}]
 
         # Act
-        response, model = initialized_openai_manager.make_translation_request(
+        response = initialized_openai_manager.make_translation_request(
             messages=messages,
             model_hint="gpt-5.4-mini",
         )
 
         # Assert
         assert response is not None
-        assert model == "gpt-5.4-mini"
+        assert mock_openai_client.chat.completions.create.call_args.kwargs["model"] == "gpt-5.4-mini"
 
     def test_make_translation_request_passes_configured_reasoning_effort(
         self, initialized_openai_manager, mock_openai_client
@@ -405,25 +405,21 @@ class TestTranslationRequests:
         messages = [{"role": "user", "content": "Translate this"}]
 
         # Act
-        response, model = initialized_deepl_manager.make_translation_request(
+        response = initialized_deepl_manager.make_translation_request(
             messages=messages,
-            model_hint="test-deepl-model",
             target_lang="DE",
-            source_lang=None,
+            source_lang="EN",
         )
 
         # Assert
         assert response is mock_deepl_client.client.chat.completions.create.return_value
-        assert model == "test-deepl-model"
         mock_deepl_client.client.chat.completions.create.assert_called_once_with(
-            model="test-deepl-model",
-            messages=messages,
-            target_lang="DE",
+            messages=messages, target_lang="DE", source_lang="EN"
         )
 class TestVisionRequests:
     """Tests for make_vision_request method."""
 
-    def test_make_vision_request_openai(self, initialized_openai_manager):
+    def test_make_vision_request_openai(self, initialized_openai_manager, mock_openai_client):
         """Test vision request through OpenAI."""
         messages = [
             {
@@ -436,16 +432,16 @@ class TestVisionRequests:
         ]
 
         # Act
-        response, model = initialized_openai_manager.make_vision_request(
+        response = initialized_openai_manager.make_vision_request(
             messages=messages,
             model_hint="gpt-5.4-mini",
         )
 
         # Assert
         assert response is not None
-        assert model == "gpt-5.4-mini"
+        assert mock_openai_client.chat.completions.create.call_args.kwargs["model"] == "gpt-5.4-mini"
 
-    def test_make_vision_request_google(self, initialized_google_manager):
+    def test_make_vision_request_google(self, initialized_google_manager, mock_google_client):
         """Test vision request through Google."""
         messages = [
             {
@@ -458,14 +454,14 @@ class TestVisionRequests:
         ]
 
         # Act
-        response, model = initialized_google_manager.make_vision_request(
+        response = initialized_google_manager.make_vision_request(
             messages=messages,
             model_hint="gemini-2.5-flash",
         )
 
         # Assert
         assert response is not None
-        assert model == "gemini-2.5-flash"
+        assert mock_google_client.chat.completions.create.call_args.kwargs["model"] == "gemini-2.5-flash"
 
     def test_make_vision_request_validation_no_image(self, initialized_openai_manager):
         """Test that vision request requires an image part."""
@@ -494,7 +490,7 @@ class TestVisionRequests:
         with pytest.raises(ValueError, match="DeepL cannot read text in images"):
             initialized_deepl_manager.make_vision_request(
                 messages=messages,
-                model_hint="deepl-translate",
+                model_hint="",
             )
 
 

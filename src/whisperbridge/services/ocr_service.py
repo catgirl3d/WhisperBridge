@@ -38,7 +38,7 @@ def recognize_text(image: Image.Image) -> OCRResult:
         # DeepL has no such setting: the API manager says that it cannot read images
         model = getattr(settings, f"{settings.api_provider}_vision_model", "")
         api_manager = get_api_manager()
-        response, _ = api_manager.make_vision_request(messages, model)
+        response = api_manager.make_vision_request(messages, model)
         text = api_manager.extract_text_from_response(response).strip()
     except Exception as e:
         logger.error(f"Text recognition failed: {e}")

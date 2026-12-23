@@ -282,12 +282,6 @@ class TestApplyFilters:
         assert "palm-2" in result
         assert "embedding-001" not in result
 
-    def test_apply_filters_non_llm_provider_passthrough(self, model_manager):
-        """Non-LLM providers return models unchanged."""
-        models = ["deepl-translate", "audio-preview"]
-
-        assert model_manager.apply_filters(APIProvider.DEEPL, models) == models
-
     def test_google_model_ranking(self, model_manager, mocker):
         """Google models are ranked flash, pro, other, with latest last."""
         mocker.patch(

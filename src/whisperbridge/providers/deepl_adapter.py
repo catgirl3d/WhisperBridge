@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import httpx
-from ..core.config import get_deepl_identifier
 
 __all__ = ["DeepLClientAdapter"]
 
@@ -42,7 +41,6 @@ class DeepLClientAdapter:
 
     Exposes:
       - chat.completions.create(...)
-      - models.list()
 
     returning OpenAI-like response objects that the current pipeline expects.
     """
@@ -54,14 +52,9 @@ class DeepLClientAdapter:
         self._timeout = timeout or 30
         self._base_url = "https://api-free.deepl.com" if (plan or "free").lower() == "free" else "https://api.deepl.com"
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
-        self.models = SimpleNamespace(list=self._list_models)
 
     def _create(
-        self,
-        model: str,
-        messages: List[Dict[str, str]],
-        max_completion_tokens: int = 256,
-        **kwargs: Any,
+        self, messages: List[Dict[str, str]], target_lang: Optional[str] = None, source_lang: Optional[str] = None
     ) -> Any:
         """
         Translate using DeepL API with an OpenAI-compatible interface.
@@ -74,12 +67,8 @@ class DeepLClientAdapter:
                 parts.append(str(msg.get("content", "")))
         text = "\n".join([p for p in parts if p]).strip()
 
-        # Language params
-        target_lang = _normalize_lang_code(kwargs.get("target_lang"))
-        source_lang = _normalize_lang_code(kwargs.get("source_lang"))
-        if not target_lang:
-            # Default to English if not provided
-            target_lang = "EN"
+        target_lang = _normalize_lang_code(target_lang) or "EN"
+        source_lang = _normalize_lang_code(source_lang)
 
         # Prepare request headers (DeepL requires header-based auth as of November 2025)
         headers = {
@@ -103,8 +92,3 @@ class DeepLClientAdapter:
         translations = payload.get("translations") or []
         translated_text = translations[0].get("text", "") if translations else ""
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=translated_text))])
-
-    def _list_models(self) -> Any:
-        # DeepL has no models; return a single pseudo-model for compatibility
-        model_info = SimpleNamespace(id=get_deepl_identifier())
-        return SimpleNamespace(data=[model_info])

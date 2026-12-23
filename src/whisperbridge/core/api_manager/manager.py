@@ -17,7 +17,6 @@ from tenacity import (
     wait_exponential,
 )
 
-from ..config import get_deepl_identifier
 from ..model_limits import get_model_max_completion_tokens
 from ...services.config_service import ConfigService
 from .errors import classify_error, is_retryable, requires_initialization
@@ -138,27 +137,13 @@ class APIManager:
 
         return selected_provider
 
-    def _resolve_model(self, model_hint: Optional[str], provider: APIProvider, *, missing_message: str) -> str:
-        """
-        Resolve model name, applying provider-specific defaults if needed.
-
-        Args:
-            model_hint: The model hint from the user.
-            provider: The API provider.
-            missing_message: Error message if model is missing.
-
-        Returns:
-            The resolved model name.
-
-        Raises:
-            ValueError: If model is required but not provided.
-        """
-        final_model = (model_hint or "").strip()
-        if provider == APIProvider.DEEPL:
-            return final_model or get_deepl_identifier()
-        if not final_model:
+    @staticmethod
+    def _resolve_model(model_hint: Optional[str], *, missing_message: str) -> str:
+        """The model chosen in the settings. Raises ValueError with `missing_message` if there is none."""
+        model = (model_hint or "").strip()
+        if not model:
             raise ValueError(missing_message)
-        return final_model
+        return model
 
     def _build_llm_params(self, model: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Build common parameters for an LLM chat-completion request."""
@@ -215,43 +200,26 @@ class APIManager:
         messages: List[Dict[str, Any]],
         model_hint: Optional[str] = None,
         **api_kwargs
-    ) -> tuple[Any, str]:
+    ) -> Any:
         """
         Makes a translation request using the configured provider.
 
-        This method encapsulates the logic for:
-        1. Selecting the provider specified in the settings.
-        2. Applying provider-specific optimizations (e.g., for OpenAI).
-        3. Calling the core `make_request_sync` method.
-
         Args:
             messages: A list of messages for the chat completion.
-            model_hint: The model name to use for the request.
-            api_kwargs: Additional provider-specific kwargs (e.g., target_lang/source_lang for DeepL).
+            model_hint: The model name to use for the request. DeepL has no models.
+            api_kwargs: target_lang and source_lang for DeepL.
 
         Returns:
-            A tuple containing the API response and the model name used.
+            The API response.
         """
-        # 1. Select the configured provider
         selected_provider = self._resolve_provider()
-
-        # 2. Resolve model (provider-specific defaults)
-        final_model = self._resolve_model(
-            model_hint,
-            selected_provider,
-            missing_message="No translation model is selected. Choose one in the settings.",
-        )
-
         if selected_provider == APIProvider.DEEPL:
-            api_params = {"model": final_model, "messages": messages}
-            api_params.update(
-                {key: value for key, value in api_kwargs.items() if value is not None}
-            )
-            response = self.make_request_sync(selected_provider, **api_params)
-            return response, final_model
+            return self.make_request_sync(selected_provider, messages=messages, **api_kwargs)
 
-        # 3. Prepare API call parameters for LLM providers
-        api_params = self._build_llm_params(final_model, messages)
+        model = self._resolve_model(
+            model_hint, missing_message="No translation model is selected. Choose one in the settings."
+        )
+        api_params = self._build_llm_params(model, messages)
 
         # Reasoning effort is intentionally limited to text translation;
         # vision/OCR requests use make_vision_request and do not inherit it.
@@ -260,13 +228,10 @@ class APIManager:
             if reasoning_effort != "not_set":
                 api_params["reasoning_effort"] = reasoning_effort
 
-        # 4. Make the API call
-        response = self.make_request_sync(selected_provider, **api_params)
-
-        return response, final_model
+        return self.make_request_sync(selected_provider, **api_params)
 
     @requires_initialization
-    def make_vision_request(self, messages: List[Dict[str, Any]], model_hint: str) -> tuple[Any, str]:
+    def make_vision_request(self, messages: List[Dict[str, Any]], model_hint: str) -> Any:
         """
         Makes a vision request using the configured provider for multimodal content.
 
@@ -278,26 +243,24 @@ class APIManager:
             model_hint: Suggested model name (e.g., settings.openai_vision_model or settings.google_vision_model).
 
         Returns:
-            Tuple of (response_object, final_model_str) where response_object has OpenAI-like structure.
+            The response, in the format OpenAI answers in.
 
         Raises:
             ValueError: If provider doesn't support vision or input validation fails.
         """
-        # 1. Select provider from settings
+        # Select provider from settings
         selected_provider = self._resolve_provider()
 
-        # 2. Resolve final model
-        final_model = self._resolve_model(
-            model_hint,
-            selected_provider,
-            missing_message="No vision model is selected. Choose one in the settings.",
-        )
-
-        # 3. Validate provider supports vision
+        # Validate provider supports vision
         if selected_provider not in (APIProvider.OPENAI, APIProvider.GOOGLE):
             raise ValueError(f"{selected_provider.label} cannot read text in images. Choose another provider in the settings.")
 
-        # 3.5. Validate input: require at least one image part for vision request
+        # Resolve final model
+        final_model = self._resolve_model(
+            model_hint, missing_message="No vision model is selected. Choose one in the settings."
+        )
+
+        # Validate input: require at least one image part for vision request
         has_image = False
         for msg in messages:
             if msg.get("role") == "user" and isinstance(msg.get("content"), list):
@@ -310,15 +273,11 @@ class APIManager:
         if not has_image:
             raise ValueError("Vision request requires an image part")
 
-        # 4. Build LLM params
+        # Build LLM params
         api_params = self._build_llm_params(final_model, messages)
 
-        # 5. Route to adapter (both providers now use the same path)
-        response = self.make_request_sync(
-            selected_provider,
-            **api_params
-        )
-        return response, final_model
+        # Route to adapter (both providers now use the same path)
+        return self.make_request_sync(selected_provider, **api_params)
 
     def extract_text_from_response(self, response: Any) -> str:
         """Text of the answer, "" if there is none. All providers answer in the OpenAI format."""

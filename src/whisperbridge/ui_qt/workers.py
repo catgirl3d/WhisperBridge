@@ -18,7 +18,6 @@ from ..services.notification_service import get_notification_service
 from ..services.ocr_service import recognize_text
 from ..services.translation_service import get_translation_service
 from ..providers.deepl_adapter import DeepLClientAdapter
-from ..core.config import get_deepl_identifier
 
 
 def start_qt_worker(worker: QObject, on_finished=None):
@@ -105,9 +104,7 @@ class ApiTestWorker(QObject):
             if self.provider == "deepl":
                 # DeepL has no list of models to ask for
                 client = DeepLClientAdapter(api_key=self.api_key, timeout=10, plan=self.deepl_plan)
-                client.chat.completions.create(
-                    model=get_deepl_identifier(), messages=[{"role": "user", "content": "Hello"}], target_lang="DE"
-                )
+                client.chat.completions.create(messages=[{"role": "user", "content": "Hello"}], target_lang="DE")
                 error = ""
             else:
                 api_manager = get_api_manager()

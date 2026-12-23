@@ -110,7 +110,7 @@ class TranslationService:
         )
 
     def _send(self, messages: list[dict], **kwargs) -> str:
-        response, _ = self._api_manager.make_translation_request(messages=messages, **kwargs)
+        response = self._api_manager.make_translation_request(messages=messages, **kwargs)
         return self._api_manager.extract_text_from_response(response).strip()
 
 
