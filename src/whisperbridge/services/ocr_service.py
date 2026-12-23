@@ -13,6 +13,7 @@ from loguru import logger
 from PIL import Image
 
 from ..core.api_manager import get_api_manager
+from ..core.api_manager.errors import APIError, APIErrorType, classify_error
 from ..utils.image_utils import to_data_url_jpeg
 
 
@@ -23,7 +24,7 @@ class OCRResult:
     text: str
     confidence: float
     processing_time: float
-    error_message: Optional[str] = None
+    error: Optional[APIError] = None
     success: bool = True
 
 
@@ -48,14 +49,13 @@ class OCRService:
     def _handle_ocr_error(self, e: Exception, start_time: float, context: str) -> OCRResult:
         """Unified error handling for OCR operations."""
         processing_time = time.time() - start_time
-        error_msg = str(e)
         logger.exception(f"Error in {context}")
 
         return OCRResult(
             text="",
             confidence=0.0,
             processing_time=processing_time,
-            error_message=error_msg,
+            error=classify_error(e),
             success=False,
         )
 
@@ -117,7 +117,7 @@ class OCRService:
                 confidence=0.90 if success else 0.0,
                 processing_time=processing_time,
                 success=success,
-                error_message=None if success else "Empty OCR text from LLM"
+                error=None if success else APIError(APIErrorType.UNKNOWN, "Empty OCR text from LLM")
             )
 
             logger.info(f"LLM OCR completed in {processing_time:.2f}s, success={success}")
@@ -130,7 +130,7 @@ class OCRService:
                 text="",
                 confidence=0.0,
                 processing_time=processing_time,
-                error_message=str(e),
+                error=classify_error(e),
                 success=False,
             )
 
@@ -151,7 +151,7 @@ class OCRService:
             if result.success and result.text.strip():
                 logger.info(f"LLM OCR succeeded: confidence={result.confidence:.3f}, text_length={len(result.text)}")
             else:
-                logger.warning(f"LLM OCR failed or empty: {result.error_message}")
+                logger.warning(f"LLM OCR failed or empty: {result.error.message}")
 
             return result
 

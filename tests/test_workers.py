@@ -3,10 +3,12 @@ Minimal tests for worker classes.
 Run with: python -m pytest test_workers.py
 """
 
+import httpx
 import pytest
 from unittest.mock import Mock
 
 from whisperbridge.ui_qt.workers import ApiTestWorker, ModelListWorker
+from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.core.provider_catalog import APIProvider
 
 class TestWorkers:
@@ -154,7 +156,9 @@ class TestWorkers:
         from whisperbridge.utils.translation_utils import TranslationResponse
 
         service = mocker.patch("whisperbridge.services.translation_service.get_translation_service").return_value
-        getattr(service, method).return_value = TranslationResponse(success=False, error_message="quota exceeded")
+        getattr(service, method).return_value = TranslationResponse(
+            success=False, error=APIError(APIErrorType.QUOTA_EXCEEDED, "quota exceeded")
+        )
         args = ("Hello", "en", "ru") if worker_name == "TranslationWorker" else ("Hello", "Formal")
         worker = getattr(workers, worker_name)(*args)
         results = []
@@ -162,4 +166,21 @@ class TestWorkers:
 
         worker.run()
 
-        assert results == [(False, "quota exceeded")]
+        assert results == [(False, APIError(APIErrorType.QUOTA_EXCEEDED, "quota exceeded"))]
+
+    @pytest.mark.parametrize("worker_name, args", [("TranslationWorker", ("Hello", "en", "ru")), ("StyleWorker", ("Hello", "Formal"))])
+    def test_provider_error_passes_the_service_with_its_type(self, qapp, mocker, worker_name, args):
+        """Worker and TranslationService are real, only the API manager fails."""
+        from whisperbridge.services import translation_service
+        from whisperbridge.ui_qt import workers
+
+        mocker.patch.object(translation_service, "_translation_service", None)
+        api_manager = mocker.patch.object(translation_service, "get_api_manager").return_value
+        api_manager.make_translation_request.side_effect = httpx.ReadTimeout("The read operation timed out")
+        worker = getattr(workers, worker_name)(*args)
+        results = []
+        worker.finished.connect(lambda *values: results.append(values))
+
+        worker.run()
+
+        assert results == [(False, APIError(APIErrorType.TIMEOUT, "The read operation timed out"))]

@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Qt
 
 from ..core import updater
 from ..core.api_manager import get_api_manager
+from ..core.api_manager.errors import APIError, APIErrorType, classify_error
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import config_service
 from ..services.notification_service import get_notification_service
@@ -51,7 +52,7 @@ def start_qt_worker(worker: QObject, on_finished=None):
 class CaptureOcrTranslateWorker(QObject):
     """Worker for OCR + translation from a pre-captured image."""
 
-    finished = Signal(str, str, str, str)  # original, translated, overlay_id, error_message
+    finished = Signal(str, str, str, object)  # original, translated, overlay_id, APIError or None
 
     def __init__(self, image):
         super().__init__()
@@ -68,7 +69,7 @@ class CaptureOcrTranslateWorker(QObject):
 
         try:
             if self._cancel_requested:
-                self.finished.emit("", "", "", "")
+                self.finished.emit("", "", "", None)
                 return
 
             logger.debug("Processing pre-captured image")
@@ -80,19 +81,11 @@ class CaptureOcrTranslateWorker(QObject):
                     OCRRequest(image=self.image)
                 )
                 original_text = ocr_response.text
+                translated_text = ""
+                error = None
 
-                if not original_text:
-                    original_text = ""
-                    error_message = (
-                        ocr_response.error_message
-                        if not ocr_response.success
-                        else "OCR detected no text"
-                    )
-                    error_message = error_message or "OCR detected no text"
-                    translated_text = ""
-                elif not original_text.strip():
-                    translated_text = ""
-                    error_message = ""
+                if not ocr_response.success:
+                    error = ocr_response.error
                 else:
                     logger.info("OCR completed, checking translation availability")
                     get_notification_service().info(
@@ -102,8 +95,7 @@ class CaptureOcrTranslateWorker(QObject):
 
                     if not translation_service.is_available:
                         logger.debug("Translation service not available, skipping translation")
-                        translated_text = ""
-                        error_message = "Translation service not configured"
+                        error = APIError(APIErrorType.UNKNOWN, "Translation service not configured")
                     else:
                         settings = config_service.get_settings()
                         source_lang = getattr(settings, "ui_source_language", "auto")
@@ -116,29 +108,27 @@ class CaptureOcrTranslateWorker(QObject):
                         if response.success:
                             logger.debug("Translation completed successfully")
                             translated_text = response.translated_text
-                            error_message = ""
                         else:
-                            logger.warning(f"Translation failed: {response.error_message}")
-                            translated_text = ""
-                            error_message = response.error_message
+                            logger.warning(f"Translation failed: {response.error.message}")
+                            error = response.error
             except Exception as e:
                 logger.error(f"Error during OCR/translation processing: {e}")
                 original_text = "Processing error"
                 translated_text = ""
-                error_message = str(e)
+                error = classify_error(e)
             overlay_id = "ocr"
 
             if self._cancel_requested:
-                self.finished.emit("", "", "", "")
+                self.finished.emit("", "", "", None)
                 return
 
-            self.finished.emit(original_text, translated_text, overlay_id, error_message)
+            self.finished.emit(original_text, translated_text, overlay_id, error)
 
             logger.info("CaptureOcrTranslateWorker run completed successfully")
 
         except Exception as e:
             logger.exception(f"Error in worker run: {e}")
-            self.finished.emit("", "", "", str(e))
+            self.finished.emit("", "", "", classify_error(e))
 
 
 class ApiTestWorker(QObject):
@@ -219,7 +209,7 @@ class ModelListWorker(QObject):
 class BaseWorker(QObject):
     """Base class for background workers."""
 
-    finished = Signal(bool, str)  # success, result_or_error
+    finished = Signal(bool, object)  # success, result or error
 
     def __init__(self):
         super().__init__()
@@ -259,11 +249,11 @@ class UpdateDownloadWorker(BaseWorker):
             self.finished.emit(False, str(e) or type(e).__name__)
 
 
-def _run_translation_service_request(worker: BaseWorker, call, default_error: str):
+def _run_translation_service_request(worker: BaseWorker, call):
     """Run a translation-service call with cancel checks and result emission."""
     try:
         if worker._cancel_requested:
-            worker.finished.emit(False, "Request cancelled")
+            worker.finished.emit(False, APIError(APIErrorType.UNKNOWN, "Request cancelled"))
             return
 
         from ..services.translation_service import get_translation_service
@@ -272,17 +262,16 @@ def _run_translation_service_request(worker: BaseWorker, call, default_error: st
         resp = call(service)
 
         if worker._cancel_requested:
-            worker.finished.emit(False, "Request cancelled")
+            worker.finished.emit(False, APIError(APIErrorType.UNKNOWN, "Request cancelled"))
             return
 
-        if resp and getattr(resp, "success", False):
+        if resp.success:
             worker.finished.emit(True, resp.translated_text or "")
         else:
-            msg = getattr(resp, "error_message", default_error)
-            worker.finished.emit(False, msg)
+            worker.finished.emit(False, resp.error)
     except Exception as e:
         logger.exception(f"{type(worker).__name__} failed: {e}")
-        worker.finished.emit(False, str(e))
+        worker.finished.emit(False, classify_error(e))
 
 
 class TranslationWorker(BaseWorker):
@@ -303,7 +292,6 @@ class TranslationWorker(BaseWorker):
                 ui_source_lang=self.ui_source_lang,
                 ui_target_lang=self.ui_target_lang,
             ),
-            "Translation failed",
         )
 
 
@@ -323,5 +311,4 @@ class StyleWorker(BaseWorker):
                 self.text,
                 style_name=self.style_name,
             ),
-            "Styling failed",
         )

@@ -10,6 +10,7 @@ from loguru import logger
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication
 
+from ..core.api_manager.errors import APIError
 from ..core.config import BUILD_OCR_ENABLED
 from ..ui_qt.overlay_window import OverlayWindow
 from ..ui_qt.reader_window import ReaderWindow
@@ -88,10 +89,10 @@ class UIService:
         return self.overlay_windows[overlay_id]
 
     @ui_action
-    def show_overlay_window(self, original_text: str, translated_text: str, overlay_id: str, error_message: str = ""):
+    def show_overlay_window(self, original_text: str, translated_text: str, overlay_id: str, error: Optional[APIError] = None):
         """Show a translation result in the overlay with the given id."""
-        logger.info(f"Showing overlay '{overlay_id}', error={error_message!r}")
-        self._get_overlay(overlay_id).show_overlay(original_text, translated_text, error_message=error_message)
+        logger.info(f"Showing overlay '{overlay_id}', error={error!r}")
+        self._get_overlay(overlay_id).show_overlay(original_text, translated_text, error=error)
 
     @ui_action
     def toggle_overlay(self):
@@ -174,12 +175,12 @@ class UIService:
     # --- Results of background work -----------------------------------------------
 
     @ui_action
-    def handle_worker_finished(self, original_text: str, translated_text: str, overlay_id: str, error_message: str = ""):
+    def handle_worker_finished(self, original_text: str, translated_text: str, overlay_id: str, error: Optional[APIError] = None):
         """Show the OCR result. An empty overlay_id means there is none: canceled or crashed."""
         if overlay_id:
-            self.show_overlay_window(original_text, translated_text, overlay_id, error_message)
-        elif error_message:
-            get_notification_service().error(f"Processing error: {error_message}")
+            self.show_overlay_window(original_text, translated_text, overlay_id, error)
+        elif error:
+            get_notification_service().error(f"Processing error: {error.message}")
 
     @ui_action
     def handle_copy_translate(self, clipboard_text: str, translated_text: str, auto_copy: bool = False):

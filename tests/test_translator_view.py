@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QMouseEvent, QPalette
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QVBoxLayout
 
+from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services.config_service import config_service
 from whisperbridge.ui_qt.translator_view import TranslatorView
 from whisperbridge.utils.language_utils import Language
@@ -263,21 +264,21 @@ def test_language_of_the_typed_text_is_shown(overlay):
 
 
 @pytest.mark.parametrize(
-    ("error", "status"),
+    ("error_type", "status"),
     [
-        ("You exceeded your current quota", "Quota exceeded"),
-        ("Error code: 429 - slow down", "Rate limit exceeded"),
-        ("Request timeout", "Request timed out"),
-        ("Connection refused", "Network error"),
-        ("Internal server error", "Server error"),
-        ("Error code: 503", "Service unavailable"),
-        ("something odd", "Failed"),
+        (APIErrorType.QUOTA_EXCEEDED, "Quota exceeded"),
+        (APIErrorType.RATE_LIMIT, "Rate limit exceeded"),
+        (APIErrorType.TIMEOUT, "Request timed out"),
+        (APIErrorType.NETWORK, "Network error"),
+        (APIErrorType.SERVER_ERROR, "Server error"),
+        (APIErrorType.UNKNOWN, "Failed"),
+        (APIErrorType.AUTHENTICATION, "Failed"),
     ],
 )
-def test_api_error_is_shown_as_a_short_status(overlay, error, status):
+def test_api_error_is_shown_as_a_short_status(overlay, error_type, status):
     config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
 
-    overlay.show_overlay("hello", "", error_message=error)
+    overlay.show_overlay("hello", "", error=APIError(error_type, "details"))
 
     assert overlay.view.status_label.text() == status
 

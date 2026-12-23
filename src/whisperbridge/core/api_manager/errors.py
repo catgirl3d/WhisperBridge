@@ -4,9 +4,9 @@ Error handling and diagnostics for the API Manager package.
 This module contains:
 - APIErrorType enum for categorizing errors
 - APIError dataclass for error information
-- RetryableAPIError exception for retryable errors
 - requires_initialization decorator
 - classify_error function for error classification
+- is_retryable function for the retry decision
 - log_network_diagnostics function for network debugging
 """
 
@@ -15,7 +15,6 @@ import os
 import platform
 import sys
 from dataclasses import dataclass
-from datetime import datetime
 from enum import Enum
 from functools import wraps
 from typing import Any, Dict, Optional
@@ -42,19 +41,6 @@ class APIError:
 
     error_type: APIErrorType
     message: str
-    status_code: Optional[int] = None
-    retry_after: Optional[int] = None
-    timestamp: Optional[datetime] = None
-
-    def __post_init__(self):
-        if self.timestamp is None:
-            self.timestamp = datetime.now()
-
-
-class RetryableAPIError(Exception):
-    """Custom exception to signal a retryable API error."""
-
-    pass
 
 
 def requires_initialization(func):
@@ -68,51 +54,53 @@ def requires_initialization(func):
     return sync_wrapper
 
 
+def _http_status(error: Exception) -> Optional[int]:
+    """The status is in a different place in the errors of OpenAI, Google and httpx (DeepL)."""
+    response = getattr(error, "response", None)
+    for status in (getattr(error, "status_code", None), getattr(error, "code", None), getattr(response, "status_code", None)):
+        if isinstance(status, int):
+            return status
+    return None
+
+
 def classify_error(error: Exception) -> APIError:
-    """
-    Classify exception into API error type.
+    """Recognize an error of any provider by its HTTP status, class name or text."""
+    status = _http_status(error)
+    name = type(error).__name__.lower()
+    text = str(error).lower()
 
-    Args:
-        error: The exception to classify.
-    Returns:
-        APIError with classified error type.
-    """
-    error_str = str(error).lower()
-    error_type = type(error).__name__.lower()
+    def mentions(*words: str) -> bool:
+        return any(word in text for word in words)
 
-    # Authentication errors
-    if any(keyword in error_str for keyword in ["unauthorized", "invalid api key", "authentication"]):
-        return APIError(APIErrorType.AUTHENTICATION, str(error))
+    if status == 401 or mentions("unauthorized", "invalid api key", "authentication"):
+        error_type = APIErrorType.AUTHENTICATION
+    elif mentions("rate limit", "too many requests"):
+        error_type = APIErrorType.RATE_LIMIT
+    elif status == 456 or mentions("quota", "billing"):  # 456 is DeepL's own status
+        error_type = APIErrorType.QUOTA_EXCEEDED
+    elif status == 429:
+        error_type = APIErrorType.RATE_LIMIT
+    elif "timeout" in name or mentions("timeout", "timed out"):
+        error_type = APIErrorType.TIMEOUT
+    elif "connect" in name or mentions("network", "connection", "dns"):
+        error_type = APIErrorType.NETWORK
+    elif status is not None and status >= 500:
+        error_type = APIErrorType.SERVER_ERROR
+    elif mentions("invalid", "bad request", "malformed"):
+        error_type = APIErrorType.INVALID_REQUEST
+    else:
+        error_type = APIErrorType.UNKNOWN
+    return APIError(error_type, str(error))
 
-    # Rate limit errors
-    if any(keyword in error_str for keyword in ["rate limit", "too many requests"]):
-        retry_after = None
-        if hasattr(error, "retry_after"):
-            retry_after = getattr(error, "retry_after", None)
-        return APIError(APIErrorType.RATE_LIMIT, str(error), retry_after=retry_after)
 
-    # Quota exceeded
-    if any(keyword in error_str for keyword in ["quota", "billing"]):
-        return APIError(APIErrorType.QUOTA_EXCEEDED, str(error))
-
-    # Network/timeout errors
-    if any(keyword in error_type for keyword in ["timeout", "connection"]):
-        return APIError(APIErrorType.TIMEOUT, str(error))
-    if any(keyword in error_str for keyword in ["network", "connection", "dns"]):
-        return APIError(APIErrorType.NETWORK, str(error))
-
-    # Invalid request
-    if any(keyword in error_str for keyword in ["invalid", "bad request", "malformed"]):
-        return APIError(APIErrorType.INVALID_REQUEST, str(error))
-
-    # Server errors
-    if hasattr(error, "status_code"):
-        status_code = getattr(error, "status_code", None)
-        if status_code and status_code >= 500:
-            return APIError(APIErrorType.SERVER_ERROR, str(error), status_code)
-
-    # Unknown error
-    return APIError(APIErrorType.UNKNOWN, str(error))
+def is_retryable(error: Exception) -> bool:
+    """Whether the same request may succeed a little later."""
+    return classify_error(error).error_type in (
+        APIErrorType.RATE_LIMIT,
+        APIErrorType.NETWORK,
+        APIErrorType.TIMEOUT,
+        APIErrorType.SERVER_ERROR,
+    )
 
 
 def log_network_diagnostics(url: Optional[str] = None, error: Optional[Exception] = None) -> None:
@@ -171,8 +159,8 @@ def log_network_diagnostics(url: Optional[str] = None, error: Optional[Exception
 __all__ = [
     "APIErrorType",
     "APIError",
-    "RetryableAPIError",
     "requires_initialization",
     "classify_error",
+    "is_retryable",
     "log_network_diagnostics",
 ]

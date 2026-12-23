@@ -313,7 +313,7 @@ class CopyTranslateService(QObject):
                 translated_text = ""
                 log.warning(
                     "Copy-translate translation failed: {}",
-                    getattr(response, "error_message", ""),
+                    response.error.message,
                 )
 
             # Read auto_copy_translated setting live and set pending flag so main thread can copy AFTER overlay is shown

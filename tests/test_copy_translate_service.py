@@ -1,8 +1,10 @@
 from types import ModuleType, SimpleNamespace
 from unittest.mock import call
 
+from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services.copy_translate_service import CopyTranslateService
 from whisperbridge.services.translation_service import TranslationService
+from whisperbridge.utils.translation_utils import TranslationResponse
 
 
 def _make_get_setting(values):
@@ -222,10 +224,9 @@ def test_run_never_stringifies_failed_translation_response(qapp, mocker):
             "clipboard_poll_timeout_ms": 200,
         }
     )
-    ctx.translation_service.translate_text.return_value = SimpleNamespace(
+    ctx.translation_service.translate_text.return_value = TranslationResponse(
         success=False,
-        translated_text=None,
-        error_message="invalid api key",
+        error=APIError(APIErrorType.AUTHENTICATION, "invalid api key"),
     )
 
     ctx.service.run()

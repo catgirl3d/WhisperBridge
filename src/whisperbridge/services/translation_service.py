@@ -9,9 +9,9 @@ import threading
 from typing import Optional
 
 from loguru import logger
-from tenacity import RetryError
 
 from ..core.api_manager import get_api_manager
+from ..core.api_manager.errors import APIError, classify_error
 from ..services.config_service import config_service
 from ..utils.language_utils import detect_language
 from ..utils.translation_utils import (
@@ -41,7 +41,7 @@ class TranslationService:
         *,
         success: bool,
         translated_text: Optional[str] = None,
-        error_message: Optional[str] = None,
+        error: Optional[APIError] = None,
         source_lang: Optional[str] = None,
         target_lang: Optional[str] = None,
         model: Optional[str] = None,
@@ -50,7 +50,7 @@ class TranslationService:
         return TranslationResponse(
             success=success,
             translated_text=translated_text or "",
-            error_message=error_message or "",
+            error=error,
             source_lang=source_lang or "",
             target_lang=target_lang or "",
             model=model or "",
@@ -142,23 +142,11 @@ class TranslationService:
 
             return response
 
-        except RetryError as e:
-            # Unwrap the original exception from the RetryError
-            original_error = e.last_attempt.exception()
-            error_msg = str(original_error) if original_error else str(e)
-            logger.error(f"Translation failed (retries exhausted): {error_msg}")
-            return self._make_response(
-                success=False,
-                error_message=error_msg,
-                source_lang=source_lang,
-                target_lang=target_lang,
-            )
-
         except Exception as e:
             logger.error(f"Translation failed: {e}")
             return self._make_response(
                 success=False,
-                error_message=str(e),
+                error=classify_error(e),
                 source_lang=source_lang,
                 target_lang=target_lang,
             )
@@ -250,23 +238,11 @@ class TranslationService:
                 model=final_model,
             )
 
-        except RetryError as e:
-            # Unwrap the original exception from the RetryError
-            original_error = e.last_attempt.exception()
-            error_msg = str(original_error) if original_error else str(e)
-            logger.error(f"Styling failed (retries exhausted): {error_msg}")
-            return self._make_response(
-                success=False,
-                error_message=error_msg,
-                source_lang="style",
-                target_lang=style_name,
-            )
-
         except Exception as e:
             logger.error(f"Styling failed: {e}")
             return self._make_response(
                 success=False,
-                error_message=str(e),
+                error=classify_error(e),
                 source_lang="style",
                 target_lang=style_name,
             )

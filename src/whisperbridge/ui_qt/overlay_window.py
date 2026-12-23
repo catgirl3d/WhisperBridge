@@ -3,6 +3,7 @@ Overlay window implementation for Qt-based UI.
 """
 
 import time
+from typing import Optional
 
 import pyperclip
 from loguru import logger
@@ -15,6 +16,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QAction, QIcon, QTextCursor, QTransform
 from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton, QTextEdit
 
+from ..core.api_manager.errors import APIError, APIErrorType
 from ..core.config import is_llm_provider, validate_api_key_format
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import SettingsObserver, config_service
@@ -25,6 +27,15 @@ from .translator_view import TranslatorView
 from .workers import StyleWorker, TranslationWorker
 
 API_STATE_SETTINGS = ("api_provider", "openai_api_key", "google_api_key", "deepl_api_key")
+
+# Errors that need no further explanation
+ERROR_STATUS = {
+    APIErrorType.QUOTA_EXCEEDED: "Quota exceeded",
+    APIErrorType.RATE_LIMIT: "Rate limit exceeded",
+    APIErrorType.TIMEOUT: "Request timed out",
+    APIErrorType.NETWORK: "Network error",
+    APIErrorType.SERVER_ERROR: "Server error",
+}
 
 
 class OverlayWindow(StyledOverlayWindow, SettingsObserver):
@@ -103,27 +114,6 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self.view.close_btn.installEventFilter(self)
         # Install event filter on original_text to capture Ctrl+Enter for translation
         self.view.original_text.installEventFilter(self)
-
-    def _classify_request_error(self, error_message: str) -> tuple[str, bool]:
-        """Map backend error text to a short UI status and whether it is a known API issue."""
-        err_lower = (error_message or "").lower()
-
-        if "quota" in err_lower:
-            return "Quota exceeded", True
-        if "rate limit" in err_lower or "429" in err_lower:
-            return "Rate limit exceeded", True
-        if "timeout" in err_lower:
-            return "Request timed out", True
-        if "cancel" in err_lower:
-            return "Cancelled", True
-        if "connection" in err_lower or "network" in err_lower:
-            return "Network error", True
-        if "server error" in err_lower or "500" in err_lower:
-            return "Server error", True
-        if "503" in err_lower:
-            return "Service unavailable", True
-
-        return "Failed", False
 
     # --- Settings and API state ---------------------------------------------------
 
@@ -228,7 +218,7 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
         return super().eventFilter(obj, event)
 
-    def show_overlay(self, original_text: str = "", translated_text: str = "", error_message: str = ""):
+    def show_overlay(self, original_text: str = "", translated_text: str = "", error: Optional[APIError] = None):
         """Show the overlay with specified content."""
         self.view.auto_swap_checkbox.setChecked(config_service.get_settings().auto_swap_en_ru)
         self._update_layout()
@@ -238,8 +228,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self.view.translated_text.setPlainText(translated_text)
         self.view.original_text.moveCursor(QTextCursor.MoveOperation.End)
 
-        if error_message:
-            self.view.set_status(self._classify_request_error(error_message)[0], "error")
+        if error:
+            self.view.set_status(ERROR_STATUS.get(error.error_type, "Failed"), "error")
         else:
             self.view.set_status("Completed" if original_text else "", "default")
         # A missing API key matters more than the result
@@ -374,8 +364,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
                 TranslationWorker, text, self.view.source_combo.currentData(), self.view.target_combo.currentData()
             )
 
-    def _on_translation_finished(self, success: bool, result: str):
-        """Show the result of a background request."""
+    def _on_translation_finished(self, success: bool, result):
+        """Show the result of a background request: the text, or an APIError when it failed."""
         if self._translation_start_time is None:
             return  # canceled while the result was already on its way
 
@@ -383,11 +373,11 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self._end_request()
 
         if not success:
-            logger.error(f"Translation failed: {result}")
-            status, is_known_error = self._classify_request_error(result)
-            self.view.set_status(f"{status} ({elapsed})", "error")
-            if not is_known_error:
-                QMessageBox.warning(self, "Translation failed", f"Translation error: {result}")
+            logger.error(f"Translation failed: {result.message}")
+            status = ERROR_STATUS.get(result.error_type)
+            self.view.set_status(f"{status or 'Failed'} ({elapsed})", "error")
+            if status is None:
+                QMessageBox.warning(self, "Translation failed", f"Translation error: {result.message}")
             return
 
         if not result.strip():

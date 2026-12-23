@@ -3,7 +3,7 @@ Tests for error handling in api_manager.errors module.
 
 This module tests error classification functionality including:
 - Authentication error classification
-- Rate limit error classification with retry_after
+- Rate limit error classification
 - Network/timeout error classification
 - Server error classification (5xx)
 - Unknown error fallback
@@ -13,110 +13,69 @@ This module tests error classification functionality including:
 
 import sys
 
+import httpx
+import openai
 import pytest
+from google.genai import errors as google_errors
 
 from whisperbridge.core.api_manager.errors import (
-    APIError,
     APIErrorType,
     classify_error,
+    is_retryable,
     log_network_diagnostics,
     requires_initialization,
 )
 
 
-class TestErrorClassification:
-    """Tests for classify_error function."""
+REQUEST = httpx.Request("POST", "https://api.example.test/")
 
-    def test_classify_authentication_error(self):
-        """Test classification of authentication errors."""
-        # Arrange
-        error = Exception("unauthorized: invalid api key")
 
-        # Act
-        api_error = classify_error(error)
+def openai_error(error_class, status, message):
+    return error_class(message, response=httpx.Response(status, request=REQUEST), body=None)
 
-        # Assert
-        assert api_error.error_type == APIErrorType.AUTHENTICATION
-        assert "unauthorized" in api_error.message.lower()
 
-    def test_classify_rate_limit_error_with_retry_after(self):
-        """Test classification of rate limit errors with retry_after field."""
-        # Arrange
-        error = Exception("rate limit exceeded")
-        error.retry_after = 60
+def google_error(status, message):
+    return google_errors.APIError(status, {"error": {"code": status, "message": message, "status": "X"}})
 
-        # Act
-        api_error = classify_error(error)
 
-        # Assert
-        assert api_error.error_type == APIErrorType.RATE_LIMIT
-        assert api_error.retry_after == 60
+def deepl_error(status):
+    return httpx.HTTPStatusError(f"Client error '{status}'", request=REQUEST, response=httpx.Response(status, request=REQUEST))
 
-    def test_classify_network_timeout_error(self):
-        """Test classification of timeout and network errors."""
-        # Arrange - test timeout error
-        error1 = TimeoutError("Request timed out")
 
-        # Act
-        api_error1 = classify_error(error1)
+PROVIDER_ERRORS = [
+    pytest.param(openai_error(openai.AuthenticationError, 401, "Incorrect API key provided"),
+                 APIErrorType.AUTHENTICATION, False, id="openai-auth"),
+    pytest.param(openai_error(openai.RateLimitError, 429, "Rate limit reached. Add a payment method at .../account/billing"),
+                 APIErrorType.RATE_LIMIT, True, id="openai-rate-limit"),
+    pytest.param(openai_error(openai.RateLimitError, 429, "You exceeded your current quota"),
+                 APIErrorType.QUOTA_EXCEEDED, False, id="openai-quota"),
+    pytest.param(openai.APITimeoutError(request=REQUEST), APIErrorType.TIMEOUT, True, id="openai-timeout"),
+    pytest.param(openai.APIConnectionError(request=REQUEST), APIErrorType.NETWORK, True, id="openai-connection"),
+    pytest.param(openai_error(openai.InternalServerError, 503, "Overloaded"),
+                 APIErrorType.SERVER_ERROR, True, id="openai-503"),
+    pytest.param(openai_error(openai.BadRequestError, 400, "Unsupported value"),
+                 APIErrorType.UNKNOWN, False, id="openai-400"),
+    pytest.param(google_error(429, "Resource has been exhausted"), APIErrorType.RATE_LIMIT, True, id="google-429"),
+    pytest.param(google_error(503, "The model is overloaded"), APIErrorType.SERVER_ERROR, True, id="google-503"),
+    pytest.param(google_error(400, "API key not valid. INVALID_ARGUMENT"),
+                 APIErrorType.INVALID_REQUEST, False, id="google-400"),
+    pytest.param(deepl_error(456), APIErrorType.QUOTA_EXCEEDED, False, id="deepl-456"),
+    pytest.param(deepl_error(429), APIErrorType.RATE_LIMIT, True, id="deepl-429"),
+    pytest.param(deepl_error(503), APIErrorType.SERVER_ERROR, True, id="deepl-503"),
+    pytest.param(httpx.ConnectError("[Errno 11001] getaddrinfo failed"), APIErrorType.NETWORK, True, id="httpx-connect"),
+    pytest.param(httpx.ReadTimeout("The read operation timed out"), APIErrorType.TIMEOUT, True, id="httpx-read-timeout"),
+    pytest.param(ValueError("Model name must be provided"), APIErrorType.UNKNOWN, False, id="value-error"),
+]
 
-        # Assert
-        assert api_error1.error_type == APIErrorType.TIMEOUT
 
-        # Arrange - test connection error
-        error2 = Exception("connection refused")
+@pytest.mark.parametrize(("error", "error_type", "retryable"), PROVIDER_ERRORS)
+def test_classify_error_recognizes_provider_errors(error, error_type, retryable):
+    """Each provider's error is recognized by its status, class name or text."""
+    api_error = classify_error(error)
 
-        # Act
-        api_error2 = classify_error(error2)
-
-        # Assert
-        assert api_error2.error_type == APIErrorType.NETWORK
-
-    def test_classify_server_error_5xx(self):
-        """Test classification of server errors (5xx status codes)."""
-        # Arrange
-        error = Exception("Internal server error")
-        error.status_code = 503
-
-        # Act
-        api_error = classify_error(error)
-
-        # Assert
-        assert api_error.error_type == APIErrorType.SERVER_ERROR
-        assert api_error.status_code == 503
-
-    def test_classify_unknown_error(self):
-        """Test fallback to UNKNOWN for unrecognized errors."""
-        # Arrange
-        error = Exception("Something went wrong")
-
-        # Act
-        api_error = classify_error(error)
-
-        # Assert
-        assert api_error.error_type == APIErrorType.UNKNOWN
-
-    def test_classify_quota_exceeded_error(self):
-        """Test classification of quota exceeded errors."""
-        # Arrange
-        error = Exception("quota exceeded: billing limit reached")
-
-        # Act
-        api_error = classify_error(error)
-
-        # Assert
-        assert api_error.error_type == APIErrorType.QUOTA_EXCEEDED
-
-    def test_classify_invalid_request_error(self):
-        """Test classification of invalid request errors."""
-        # Arrange
-        error = Exception("bad request: malformed input")
-
-        # Act
-        api_error = classify_error(error)
-
-        # Assert
-        assert api_error.error_type == APIErrorType.INVALID_REQUEST
+    assert api_error.error_type == error_type
+    assert api_error.message == str(error)
+    assert is_retryable(error) is retryable
 
 
 class TestRequiresInitializationDecorator:
@@ -227,32 +186,3 @@ class TestNetworkDiagnostics:
         assert "'certifi.where': '/fake/cacert.pem'" in message
         assert "'openai': {'file': '/pkg/openai.py', 'version': '1.0.0'}" in message
         assert "'pydantic_core': {'file': '/pkg/pydantic_core.py', 'version': '5.0.0'}" in message
-
-
-class TestAPIErrorDataclass:
-    """Tests for APIError dataclass."""
-
-    def test_api_error_default_timestamp(self):
-        """Test that APIError sets default timestamp."""
-        # Arrange & Act
-        error = APIError(APIErrorType.AUTHENTICATION, "Test error")
-
-        # Assert
-        assert error.error_type == APIErrorType.AUTHENTICATION
-        assert error.message == "Test error"
-        assert error.timestamp is not None
-
-    def test_api_error_with_optional_fields(self):
-        """Test that APIError accepts optional fields."""
-        # Arrange & Act
-        error = APIError(
-            error_type=APIErrorType.RATE_LIMIT,
-            message="Rate limit exceeded",
-            status_code=429,
-            retry_after=60
-        )
-
-        # Assert
-        assert error.error_type == APIErrorType.RATE_LIMIT
-        assert error.status_code == 429
-        assert error.retry_after == 60

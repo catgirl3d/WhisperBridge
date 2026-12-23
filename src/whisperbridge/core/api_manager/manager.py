@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from loguru import logger
 from tenacity import (
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -20,7 +20,7 @@ from tenacity import (
 from ..config import get_deepl_identifier
 from ..model_limits import get_model_max_completion_tokens
 from ...services.config_service import ConfigService
-from .errors import APIErrorType, RetryableAPIError, classify_error, log_network_diagnostics, requires_initialization
+from .errors import classify_error, is_retryable, log_network_diagnostics, requires_initialization
 from .models import ModelManager
 from .providers import ProviderRegistry
 from ..provider_catalog import APIProvider
@@ -177,7 +177,8 @@ class APIManager:
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=4, max=60),
-        retry=retry_if_exception_type(RetryableAPIError),
+        retry=retry_if_exception(is_retryable),
+        reraise=True,
     )
     def make_request_sync(self, provider: APIProvider, **kwargs) -> Any:
         """
@@ -192,7 +193,7 @@ class APIManager:
 
         Raises:
             ValueError: If provider is not configured.
-            Exception: For non-retryable errors.
+            Exception: The provider's error, after the retries for the temporary ones.
         """
         if "temperature" in kwargs:
             raise TypeError("temperature is not a supported API request parameter")
@@ -216,21 +217,8 @@ class APIManager:
 
         except Exception as e:
             api_error = classify_error(e)
-
             logger.error(f"API request failed: {api_error.error_type.value} - {api_error.message}")
-
-            # Check if the error is retryable based on its type
-            if api_error.error_type in [
-                APIErrorType.RATE_LIMIT,
-                APIErrorType.NETWORK,
-                APIErrorType.TIMEOUT,
-                APIErrorType.SERVER_ERROR,
-            ]:
-                # Wrap in custom exception to trigger tenacity retry
-                raise RetryableAPIError(f"Retryable error occurred: {api_error.message}") from e
-
-            # For non-retryable errors, re-raise the original exception
-            raise e
+            raise
 
     @requires_initialization
     def make_translation_request(

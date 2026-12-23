@@ -247,6 +247,36 @@ class TestMakeRequestSync:
         assert result is not None
         assert mock_client.chat.completions.create.call_count == 3
 
+    def test_make_request_sync_raises_rate_limit_error_after_three_attempts(self, api_manager, mock_config_service, mocker):
+        """A rate limit that lasts through every attempt is raised as it was, not wrapped in a retry error."""
+        mock_config_service.get_setting.side_effect = lambda key: {
+            "openai_api_key": "sk-test123",
+            "api_provider": "openai",
+            "api_timeout": 30,
+        }.get(key)
+
+        error = Exception("rate limit exceeded")
+        mock_client = mocker.Mock()
+        mock_client.chat.completions.create.side_effect = error
+
+        mocker.patch(
+            "whisperbridge.core.api_manager.providers.openai.OpenAI",
+            return_value=mock_client
+        )
+
+        api_manager.initialize()
+        mocker.patch("tenacity.nap.time.sleep")
+
+        with pytest.raises(Exception, match="rate limit exceeded") as caught:
+            api_manager.make_request_sync(
+                APIProvider.OPENAI,
+                model="gpt-5.4-mini",
+                messages=[{"role": "user", "content": "Hello"}],
+            )
+
+        assert caught.value is error
+        assert mock_client.chat.completions.create.call_count == 3
+
     def test_make_request_sync_no_retry_on_auth_error(self, api_manager, mock_config_service, mocker):
         """Test that auth errors are not retried."""
         # Arrange

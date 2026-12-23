@@ -4,6 +4,9 @@ Prompt formatting, GPT response parsing, and token estimation helpers.
 """
 
 from dataclasses import dataclass
+from typing import Optional
+
+from ..core.api_manager.errors import APIError
 
 
 @dataclass
@@ -26,7 +29,7 @@ class TranslationResponse:
     source_lang: str = ""
     target_lang: str = ""
     model: str = ""
-    error_message: str = ""
+    error: Optional[APIError] = None
 
 
 @dataclass

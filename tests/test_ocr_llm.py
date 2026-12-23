@@ -8,13 +8,16 @@ import base64
 from io import BytesIO
 from types import SimpleNamespace
 
+import httpx
+import openai
 import pytest
 from unittest.mock import MagicMock
 from PIL import Image
 
 from whisperbridge.core.api_manager import APIManager
+from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.core.provider_catalog import APIProvider
-from whisperbridge.services.ocr_service import OCRService, OCRRequest
+from whisperbridge.services.ocr_service import OCRService, OCRRequest, OCRResult
 from whisperbridge.services.translation_service import TranslationService
 from whisperbridge.ui_qt.workers import CaptureOcrTranslateWorker
 
@@ -132,7 +135,37 @@ def test_llm_whitespace_response_is_reported_as_unsuccessful(
     assert result.success is False
     assert result.text == ""
     assert result.confidence == 0.0
-    assert result.error_message == "Empty OCR text from LLM"
+    assert result.error == APIError(APIErrorType.UNKNOWN, "Empty OCR text from LLM")
+
+
+def test_rate_limit_on_every_attempt_is_the_ocr_error(fake_config, openai_api_manager, mocker):
+    """The client's rate limit error survives the retries and reaches the OCR result as an APIError."""
+    service = OCRService(fake_config)
+    fake_config.settings.update(
+        {
+            "ocr_llm_prompt": "Extract plain text...",
+            "api_provider": "openai",
+            "openai_vision_model": "gpt-5.4-mini",
+        }
+    )
+    api_manager, external_client = openai_api_manager
+    error = openai.RateLimitError(
+        "Rate limit reached",
+        response=httpx.Response(429, request=httpx.Request("POST", "https://api.example.test/")),
+        body=None,
+    )
+    external_client.chat.completions.create.side_effect = error
+    mocker.patch(
+        "whisperbridge.services.ocr_service.get_api_manager",
+        return_value=api_manager,
+    )
+    mocker.patch("tenacity.nap.time.sleep")
+
+    result = service.process_image(OCRRequest(image=Image.new("RGB", (8, 8))))
+
+    assert result.success is False
+    assert result.error == APIError(APIErrorType.RATE_LIMIT, str(error))
+    assert external_client.chat.completions.create.call_count == 3
 
 
 def test_capture_worker_passes_ui_languages_without_detection_or_swap(qapp, mocker):
@@ -146,8 +179,8 @@ def test_capture_worker_passes_ui_languages_without_detection_or_swap(qapp, mock
             raise AssertionError("Worker must not read auto_swap_en_ru")
 
     ocr_service = mocker.Mock()
-    ocr_service.process_image.return_value = MagicMock(
-        text="selected text", success=True, error_message=None
+    ocr_service.process_image.return_value = OCRResult(
+        text="selected text", confidence=0.9, processing_time=0.0, success=True
     )
     translation_service = mocker.Mock(spec=TranslationService, is_available=True)
     translation_service.translate_text.return_value = MagicMock(
@@ -176,7 +209,7 @@ def test_capture_worker_passes_ui_languages_without_detection_or_swap(qapp, mock
     worker.finished.connect(lambda *args: results.append(list(args)))
     worker.run()
 
-    assert results == [["selected text", "translated", "ocr", ""]]
+    assert results == [["selected text", "translated", "ocr", None]]
     translation_service.detect_language_sync.assert_not_called()
     translation_service.translate_text.assert_called_once_with(
         "selected text",

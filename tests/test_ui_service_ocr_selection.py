@@ -4,6 +4,7 @@ import pytest
 from PIL import Image
 from PySide6.QtCore import QRect
 
+from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services import ui_service
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.screen_capture_service import CaptureResult, ScreenCaptureService
@@ -125,8 +126,16 @@ def test_result_of_a_worker_thread_reaches_the_user(ui, qtbot, mocker, error, sh
     qtbot.waitUntil(lambda: not app._worker_threads, timeout=3000)
 
 
+def test_recognition_error_is_named_in_the_window(ui):
+    config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
+
+    ui.handle_worker_finished("", "", "ocr", APIError(APIErrorType.RATE_LIMIT, "slow down"))
+
+    assert ui.overlay_windows["ocr"].view.status_label.text() == "Rate limit exceeded"
+
+
 def test_canceled_recognition_shows_nothing(ui):
-    ui.handle_worker_finished("", "", "", "")
+    ui.handle_worker_finished("", "", "", None)
 
     assert ui.overlay_windows == {}
     ui.notifier.error.assert_not_called()
