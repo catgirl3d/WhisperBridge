@@ -285,7 +285,7 @@ class Settings(BaseSettings):
     @classmethod
     def validate_theme(cls, v: str) -> str:
         """Validate theme value."""
-        valid_themes = ["light", "dark", "system"]
+        valid_themes = ["light", "dark"]
         if v not in valid_themes:
             raise ValueError(f"Invalid theme: {v}. Must be one of {valid_themes}")
         return v

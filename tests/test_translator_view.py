@@ -51,11 +51,11 @@ def test_translator_text_controls_override_dark_palette_text_color(qapp, qtbot):
 
     previous_palette = qapp.palette()
     previous_stylesheet = qapp.styleSheet()
-    config_service = Mock()
-    config_service.get_setting.return_value = "dark"
+    config_service.set_setting("theme", "dark")
 
     try:
-        ThemeService(qt_app=qapp, config_service=config_service, logger=Mock())
+        theme_service = ThemeService(qapp)
+        assert qapp.palette().color(QPalette.ColorRole.Window) == QColor(53, 53, 53)
         checkbox = QCheckBox("Auto-translate EN <-> RU")
         disabled_checkbox = QCheckBox("Disabled")
         disabled_checkbox.setEnabled(False)
@@ -67,6 +67,9 @@ def test_translator_text_controls_override_dark_palette_text_color(qapp, qtbot):
         assert checkbox.palette().color(QPalette.ColorRole.WindowText) == QColor("#111111")
         assert disabled_checkbox.palette().color(QPalette.ColorRole.WindowText) == QColor("#9e9e9e")
         assert group_box.palette().color(QPalette.ColorRole.WindowText) == QColor("#111111")
+
+        config_service.set_setting("theme", "light")
+        assert theme_service and qapp.palette().color(QPalette.ColorRole.Window) != QColor(53, 53, 53)
     finally:
         qapp.setStyleSheet(previous_stylesheet)
         qapp.setPalette(previous_palette)
