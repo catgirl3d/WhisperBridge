@@ -1,329 +1,118 @@
-"""
-Translation Service for WhisperBridge.
+"""Translates and restyles text with the provider chosen in the settings."""
 
-This module provides API integration for text translation with
-error handling and synchronous processing.
-"""
-
-import threading
 from typing import Optional
 
 from loguru import logger
 
 from ..core.api_manager import get_api_manager
-from ..core.api_manager.errors import APIError, classify_error
-from ..services.config_service import config_service
+from ..core.api_manager.errors import classify_error
+from ..core.config import is_llm_provider
 from ..utils.language_utils import detect_language
-from ..utils.translation_utils import (
-    TranslationRequest,
-    TranslationResponse,
-    StyleRequest,
-    format_translation_prompt,
-    format_style_prompt,
-    parse_gpt_response,
-)
-from ..core.config import get_deepl_identifier, is_llm_provider
+from ..utils.translation_utils import TranslationResponse, parse_gpt_response
+from .config_service import config_service
+
+STYLE_LANGUAGE_POLICY = """Important language policy:
+- Detect the input language and return the rewritten text in the same language.
+- Do not translate into another language.
+- Output only the rewritten text without explanations."""
 
 
 class TranslationService:
-    """Main translation service with API integration."""
+    """Never raises: a failed request is a response with an error."""
 
     def __init__(self):
         self._api_manager = get_api_manager()
 
     @property
     def is_available(self) -> bool:
-        """Check if translation is available for the currently configured provider."""
+        """Whether there is a client for the configured provider."""
         return self._api_manager.has_current_provider()
 
-    def _make_response(
-        self,
-        *,
-        success: bool,
-        translated_text: Optional[str] = None,
-        error: Optional[APIError] = None,
-        source_lang: Optional[str] = None,
-        target_lang: Optional[str] = None,
-        model: Optional[str] = None,
-    ) -> TranslationResponse:
-        """Create a standardized TranslationResponse."""
-        return TranslationResponse(
-            success=success,
-            translated_text=translated_text or "",
-            error=error,
-            source_lang=source_lang or "",
-            target_lang=target_lang or "",
-            model=model or "",
-        )
-
-    def _get_active_model(self) -> str:
-        """
-        Gets the currently configured model based on the selected API provider.
-        Dynamically constructs the model setting key (e.g., 'openai_model').
-        """
-        provider = config_service.get_setting("api_provider")
-        if not provider:
-            raise ValueError("API provider is not configured in settings.")
-
-        # Providers without model selection (e.g., DeepL) use fixed identifier
-        if not is_llm_provider(str(provider)):
-            return get_deepl_identifier()
-
-        model_setting_key = f"{provider.lower()}_model"
-        model = config_service.get_setting(model_setting_key)
-
-        if not model:
-            raise ValueError(
-                f"Model for provider '{provider}' is not configured. "
-                f"Expected setting: '{model_setting_key}'"
-            )
-
-        return model
-
-    def _determine_languages(self, text: str, ui_source_lang: Optional[str], ui_target_lang: Optional[str]) -> tuple[str, str]:
-        """Determines the effective source and target languages for translation."""
-        detected_lang = self.detect_language_sync(text) or "auto"
-
-        settings = config_service.get_settings()
-        swap_enabled = getattr(settings, "auto_swap_en_ru", False)
-
-        # 1. Check for auto-swap feature
-        if swap_enabled and detected_lang in ["en", "ru"]:
-            source = detected_lang
-            target = "ru" if detected_lang == "en" else "en"
-            logger.debug(f"Applied auto-swap: {source} -> {target}")
-            return source, target
-
-        # 2. Use UI selection if auto-swap doesn't apply
-        source = ui_source_lang or "auto"
-        if source == "auto":
-            source = detected_lang
-
-        target = ui_target_lang or getattr(settings, "ui_target_language", "en")
-
-        logger.debug(f"Languages determined from UI/settings: {source} -> {target}")
-        return source, target
-
-    def translate_text(
-        self,
-        text: str,
-        ui_source_lang: Optional[str] = None,
-        ui_target_lang: Optional[str] = None,
-    ) -> TranslationResponse:
-        """Translate text synchronously using API."""
-
+    def translate_text(self, text: str, ui_source_lang: str, ui_target_lang: str) -> TranslationResponse:
+        """Translate the text. Auto-swap, if it is on, matters more than the selected languages."""
         logger.info(f"Translating {len(text)} characters")
-        source_lang = ui_source_lang
-        target_lang = ui_target_lang
-
         try:
-            # Determine languages using the helper
-            source_lang, target_lang = self._determine_languages(text, ui_source_lang, ui_target_lang)
-
-            # Get the active model once
-            intended_model = self._get_active_model()
-
-            # Prepare and execute translation request
-            current_settings = config_service.get_settings()
-            request = TranslationRequest(
-                text=text,
-                source_lang=source_lang,
-                target_lang=target_lang,
-                system_prompt=current_settings.system_prompt,
-                model=intended_model,
-            )
-
-            return self._call_gpt_api(request)
-
+            source, target = self._choose_languages(text, ui_source_lang, ui_target_lang)
+            settings = config_service.get_settings()
+            if is_llm_provider(settings.api_provider):
+                translated = self._ask_model(settings.system_prompt, self._translation_prompt(text, source, target))
+            else:
+                # DeepL takes the bare text
+                translated = self._send([{"role": "user", "content": text}], source_lang=source, target_lang=target).strip()
+            return TranslationResponse(success=True, translated_text=translated)
         except Exception as e:
             logger.error(f"Translation failed: {e}")
-            return self._make_response(
-                success=False,
-                error=classify_error(e),
-                source_lang=source_lang,
-                target_lang=target_lang,
-            )
+            return TranslationResponse(success=False, error=classify_error(e))
 
-    def style_text(
-        self,
-        text: str,
-        style_name: str,
-    ) -> TranslationResponse:
-        """Rewrite text in a selected style using the same API pipeline as translation."""
+    def style_text(self, text: str, style_name: str) -> TranslationResponse:
+        """Rewrite the text in one of the styles from the settings, in its own language."""
         logger.info(f"Rewriting {len(text)} characters in style '{style_name}'")
-
         try:
-            # Get the active model once
-            intended_model = self._get_active_model()
-
-            # Resolve style preset
-            settings = config_service.get_settings()
-            styles = getattr(settings, "text_styles", []) or []
-            style_entry = None
-            for s in styles:
-                try:
-                    if (s.get("name") or "").strip().lower() == style_name.strip().lower():
-                        style_entry = s
-                        break
-                except Exception:
-                    continue
-            if not style_entry and styles:
-                style_entry = styles[0]  # fallback to first preset if provided style not found
-                logger.warning(f"Style '{style_name}' not found. Falling back to preset '{style_entry.get('name','')}'.")
-                style_name = style_entry.get("name", style_name)
-            if not style_entry:
-                raise ValueError("No style presets configured. Please add styles in settings.")
-
-            style_prompt = style_entry.get("prompt", "").strip()
-            if not style_prompt:
-                raise ValueError(f"Selected style '{style_name}' has empty prompt")
-
-            request = StyleRequest(
-                text=text,
-                style_name=style_name,
-                style_prompt=style_prompt,
-                model=intended_model,
-            )
-
-            if not self._api_manager.is_initialized():
-                raise RuntimeError("API manager not initialized")
-
-            if not self._api_manager.has_clients():
-                logger.info("No API clients configured; returning empty styled text")
-                return self._make_response(
-                    success=True,
-                    translated_text="",
-                    source_lang="style",
-                    target_lang=style_name,
-                    model=intended_model,
-                )
-
-            # Enforce "respond in the same language as input" policy for stylist mode
-            detected_lang = self.detect_language_sync(text)
-            language_policy_lines = [
-                "Important language policy:",
-                "- Detect the input language and return the rewritten text in the same language.",
-                "- Do not translate into another language.",
-                "- Output only the rewritten text without explanations.",
-            ]
-            if detected_lang:
-                language_policy_lines.append(f"- Input language code: {detected_lang}. Respond in {detected_lang}.")
-
-            language_policy = "\n".join(language_policy_lines)
-
-            messages = [
-                {"role": "system", "content": f"{style_prompt}\n\n{language_policy}"},
-                {"role": "user", "content": format_style_prompt(request)},
-            ]
-
-            response, final_model = self._api_manager.make_translation_request(
-                messages=messages, model_hint=intended_model
-            )
-
-            raw_text = response.choices[0].message.content
-            styled_text = parse_gpt_response(raw_text).strip()
-
-            return self._make_response(
-                success=True,
-                translated_text=styled_text,
-                source_lang="style",
-                target_lang=style_name,
-                model=final_model,
-            )
-
+            system_prompt = f"{self._style_prompt(style_name)}\n\n{STYLE_LANGUAGE_POLICY}"
+            language = detect_language(text)
+            if language:
+                system_prompt += f"\n- Input language code: {language}. Respond in {language}."
+            rewritten = self._ask_model(system_prompt, f"Text to rewrite:\n{text}\n")
+            return TranslationResponse(success=True, translated_text=rewritten)
         except Exception as e:
             logger.error(f"Styling failed: {e}")
-            return self._make_response(
-                success=False,
-                error=classify_error(e),
-                source_lang="style",
-                target_lang=style_name,
+            return TranslationResponse(success=False, error=classify_error(e))
+
+    @staticmethod
+    def _choose_languages(text: str, source: str, target: str) -> tuple[str, str]:
+        detected = detect_language(text)
+        if config_service.get_settings().auto_swap_en_ru and detected in ("en", "ru"):
+            return detected, "ru" if detected == "en" else "en"
+        if source == "auto" and detected:
+            source = detected
+        return source, target
+
+    @staticmethod
+    def _translation_prompt(text: str, source: str, target: str) -> str:
+        if source == "auto":
+            task = (
+                f"Translate the following text to {target}.\n"
+                f"If the source language is already {target}, return the original text unchanged."
             )
+        else:
+            task = f"Translate the following text from {source} to {target}."
+        # No "Translation:" at the end, or the model would repeat it in the answer
+        return f"{task}\n\nText to translate:\n{text}\n"
 
-    def detect_language_sync(self, text: str) -> Optional[str]:
-        """Detect language of the input text synchronously."""
-        try:
-            return detect_language(text)
-        except Exception as e:
-            logger.warning(f"Language detection failed: {e}")
-            return None
+    @staticmethod
+    def _style_prompt(style_name: str) -> str:
+        """Prompt of the style with this name, or of the first one if it is gone from the settings."""
+        styles = config_service.get_settings().text_styles
+        if not styles:
+            raise ValueError("No style presets configured. Please add styles in settings.")
+        style = next((s for s in styles if s.get("name", "").strip().lower() == style_name.strip().lower()), None)
+        if style is None:
+            style = styles[0]
+            logger.warning(f"Style '{style_name}' not found, using '{style.get('name', '')}'")
+        prompt = style.get("prompt", "").strip()
+        if not prompt:
+            raise ValueError(f"Selected style '{style.get('name', '')}' has empty prompt")
+        return prompt
 
-    def _call_gpt_api(self, request: TranslationRequest) -> TranslationResponse:
-        """Make actual API call using the API manager's logic."""
-        if not self._api_manager.is_initialized():
-            raise RuntimeError("API manager not initialized")
+    def _ask_model(self, system_prompt: str, user_prompt: str) -> str:
+        settings = config_service.get_settings()
+        answer = self._send(
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            model_hint=getattr(settings, f"{settings.api_provider}_model"),
+        )
+        return parse_gpt_response(answer)
 
-        # The API manager now centralizes the logic for client availability.
-        if not self._api_manager.has_clients():
-            logger.info("No API clients configured; returning empty translation")
-            return self._make_response(
-                success=True,
-                translated_text="",
-                source_lang=request.source_lang,
-                target_lang=request.target_lang,
-                model=(request.model or ""),
-            )
-
-        try:
-            # Determine provider and prepare request accordingly
-            provider_name = (config_service.get_setting("api_provider") or "openai").strip().lower()
-
-            if not is_llm_provider(provider_name):
-                # Non-LLM flow (e.g., DeepL): no system prompts; send raw user text and pass langs explicitly
-                messages = [
-                    {"role": "user", "content": request.text},
-                ]
-                # Map 'auto' to None to let DeepL auto-detect
-                source_arg = None if (request.source_lang or "auto") == "auto" else request.source_lang
-                target_arg = request.target_lang
-
-                response, final_model = self._api_manager.make_translation_request(
-                    messages=messages,
-                    model_hint=get_deepl_identifier(),
-                    target_lang=target_arg,
-                    source_lang=source_arg,
-                )
-
-                raw_text = response.choices[0].message.content
-                translated_text = (raw_text or "").strip()
-            else:
-                # LLM flow (OpenAI/Google): use system prompt + formatted user prompt
-                messages = [
-                    {"role": "system", "content": request.system_prompt},
-                    {"role": "user", "content": format_translation_prompt(request)},
-                ]
-
-                # Delegate provider selection, model adjustment, and API call to the manager
-                response, final_model = self._api_manager.make_translation_request(
-                    messages=messages, model_hint=request.model
-                )
-
-                # Extract translation from response
-                raw_text = response.choices[0].message.content
-                translated_text = parse_gpt_response(raw_text).strip()
-
-            return self._make_response(
-                success=True,
-                translated_text=translated_text,
-                source_lang=request.source_lang,
-                target_lang=request.target_lang,
-                model=final_model,
-            )
-
-        except Exception as e:
-            logger.error(f"API call failed: {e}")
-            raise
+    def _send(self, messages: list[dict], **kwargs) -> str:
+        response, _ = self._api_manager.make_translation_request(messages=messages, **kwargs)
+        return self._api_manager.extract_text_from_response(response)
 
 
-# Global translation service instance
 _translation_service: Optional[TranslationService] = None
-_service_lock = threading.RLock()
 
 
 def get_translation_service() -> TranslationService:
     """Get the global translation service instance."""
     global _translation_service
-    with _service_lock:
-        if _translation_service is None:
-            _translation_service = TranslationService()
-        return _translation_service
+    if _translation_service is None:
+        _translation_service = TranslationService()
+    return _translation_service

@@ -83,7 +83,7 @@ class TestInitialization:
         # Assert
         assert result is True
         assert api_manager.is_initialized() is True
-        assert api_manager.has_clients() is True
+        assert api_manager.has_current_provider() is True
 
     def test_initialization_without_keys_partial_mode(self, api_manager, mock_config_service):
         """Test initialization without API keys (partial mode)."""
@@ -96,7 +96,7 @@ class TestInitialization:
         # Assert
         assert result is True  # Initialization succeeds even without keys
         assert api_manager.is_initialized() is True
-        assert api_manager.has_clients() is False
+        assert api_manager._providers.has_any_clients() is False
 
     def test_has_current_provider_is_true_when_configured_provider_client_exists(
         self, api_manager, config_openai, mock_openai_client
@@ -126,7 +126,7 @@ class TestInitialization:
 
         api_manager.initialize()
 
-        assert api_manager.has_clients() is True
+        assert api_manager._providers.is_provider_available(APIProvider.OPENAI) is True
         assert api_manager.has_current_provider() is False
 
     def test_has_current_provider_is_false_for_unsupported_provider(
@@ -159,7 +159,7 @@ class TestInitialization:
 
         # Assert
         assert api_manager.is_initialized() is True
-        assert api_manager.has_clients() is True
+        assert api_manager.has_current_provider() is True
         
     def test_reinitialize_clears_model_cache(
         self, api_manager, mock_config_service, mocker

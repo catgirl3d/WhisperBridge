@@ -96,7 +96,7 @@ class TestAPIManagerIntegration:
         
         mocker.patch("whisperbridge.core.api_manager.providers.openai.OpenAI")
         api_manager.initialize()
-        assert api_manager.has_clients() is True
+        assert api_manager.has_current_provider() is True
         assert api_manager._providers.is_provider_available(APIProvider.OPENAI) is True
         assert api_manager._providers.is_provider_available(APIProvider.GOOGLE) is False
         
@@ -111,7 +111,7 @@ class TestAPIManagerIntegration:
         api_manager.reinitialize()
         
         # 3. Verify Google is active
-        assert api_manager.has_clients() is True
+        assert api_manager.has_current_provider() is True
         assert api_manager._providers.is_provider_available(APIProvider.GOOGLE) is True
         assert api_manager._providers.is_provider_available(APIProvider.OPENAI) is False
 

@@ -3,15 +3,12 @@
 Everything is real except the HTTP transport and the keyboard.
 """
 
-import json
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from loguru import logger
 from PIL import Image
 
-from whisperbridge.core import api_manager as api_manager_module
 from whisperbridge.services import ocr_service as ocr_module
 from whisperbridge.services import translation_service as translation_module
 from whisperbridge.services.config_service import config_service
@@ -32,34 +29,6 @@ def log():
     logger.remove()
 
 
-@pytest.fixture
-def provider(monkeypatch):
-    """Fake network: `answer` is the text in the reply (None: a reply without choices), `status` its HTTP status."""
-    fake = SimpleNamespace(answer=f"{ANSWER} text", status=200, requests=[])
-
-    def handle(_transport, request):
-        fake.requests.append(request.read().decode())
-        if fake.status != 200:
-            return httpx.Response(fake.status, json={"error": {"message": "rejected"}}, request=request)
-        if "deepl" in request.url.host:
-            return httpx.Response(200, json={"translations": [{"text": fake.answer}]}, request=request)
-        choices = [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": fake.answer}}]
-        body = {"id": "1", "object": "chat.completion", "created": 0, "model": "m", "choices": choices if fake.answer else []}
-        return httpx.Response(200, content=json.dumps(body), headers={"content-type": "application/json"}, request=request)
-
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
-    monkeypatch.setattr(api_manager_module, "_api_manager", None)
-    monkeypatch.setattr(translation_module, "_translation_service", None)
-    monkeypatch.setattr(ocr_module, "_ocr_service", None)
-    config_service.update_settings({
-        "api_provider": "openai",
-        "openai_api_key": "sk-" + "a" * 48,
-        "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
-    })
-    api_manager_module.init_api_manager()
-    return fake
-
-
 def _assert_private(log):
     text = "".join(log).lower()
     for secret in (SOURCE, ANSWER, "data:image", "base64"):
@@ -73,7 +42,7 @@ def test_translation_is_not_logged(provider, log, name):
     response = translation_module.get_translation_service().translate_text(f"{SOURCE} runs", "en", "ru")
 
     assert response.translated_text == f"{ANSWER} text"
-    assert SOURCE in provider.requests[0]
+    assert SOURCE in provider.requests[0].body
     _assert_private(log)
     assert any(f"{name} answered in" in line for line in log)
 
@@ -82,19 +51,19 @@ def test_restyled_text_is_not_logged(provider, log):
     response = translation_module.get_translation_service().style_text(f"{SOURCE} runs", "Formal")
 
     assert response.translated_text == f"{ANSWER} text"
-    assert SOURCE in provider.requests[0]
+    assert SOURCE in provider.requests[0].body
     _assert_private(log)
     assert any("openai answered in" in line for line in log)
 
 
 @pytest.mark.parametrize("answer", [f"{ANSWER} text", None])
 def test_recognized_text_and_the_screenshot_are_not_logged(provider, log, answer):
-    provider.answer = answer
+    provider.answer, provider.has_choices = answer, answer is not None
 
     result = ocr_module.get_ocr_service().process_image(OCRRequest(image=Image.new("RGB", (8, 8))))
 
     assert (result.text, result.success) == (answer or "", bool(answer))
-    assert "data:image" in provider.requests[0]
+    assert "data:image" in provider.requests[0].body
     _assert_private(log)
     assert any("openai answered in" in line for line in log)
 

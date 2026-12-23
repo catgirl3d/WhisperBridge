@@ -1,0 +1,234 @@
+"""Translation and restyling through the public methods: what is sent to the provider and what comes back.
+
+Everything is real except the HTTP transport.
+"""
+
+import json
+from urllib.parse import parse_qs
+
+import pytest
+
+from whisperbridge.core.api_manager import get_api_manager
+from whisperbridge.core.api_manager.errors import APIErrorType
+from whisperbridge.services.config_service import config_service
+from whisperbridge.services.translation_service import get_translation_service
+
+ENGLISH = "the cat is on the table"
+RUSSIAN = "это был хороший день, но мы устали"
+UKRAINIAN = "дякую, це дуже гарно"
+
+STYLES = [{"name": "Plain", "prompt": "Make it plain."}, {"name": "Formal", "prompt": "Make it formal."}]
+LANGUAGE_POLICY = (
+    "Important language policy:\n"
+    "- Detect the input language and return the rewritten text in the same language.\n"
+    "- Do not translate into another language.\n"
+    "- Output only the rewritten text without explanations."
+)
+
+
+def translate(text, source="auto", target="de"):
+    return get_translation_service().translate_text(text, ui_source_lang=source, ui_target_lang=target)
+
+
+def style(text, style_name="Formal"):
+    return get_translation_service().style_text(text, style_name=style_name)
+
+
+def sent_messages(provider):
+    assert len(provider.requests) == 1
+    return json.loads(provider.requests[0].body)["messages"]
+
+
+def from_to(source, target, text):
+    return f"Translate the following text from {source} to {target}.\n\nText to translate:\n{text}\n"
+
+
+@pytest.mark.parametrize("auto_swap, text, source, target, expected", [
+    (True, ENGLISH, "auto", "de", ("en", "ru")),
+    (True, RUSSIAN, "en", "de", ("ru", "en")),
+    (True, UKRAINIAN, "auto", "de", ("ua", "de")),
+    (False, ENGLISH, "auto", "de", ("en", "de")),
+    (False, RUSSIAN, "en", "de", ("en", "de")),
+])
+def test_languages_of_the_request(provider, auto_swap, text, source, target, expected):
+    config_service.update_settings({"auto_swap_en_ru": auto_swap, "system_prompt": "Be a translator."})
+
+    assert translate(text, source, target).success
+
+    assert sent_messages(provider) == [
+        {"role": "system", "content": "Be a translator."},
+        {"role": "user", "content": from_to(*expected, text)},
+    ]
+
+
+def test_text_without_letters_is_translated_from_an_unnamed_language(provider):
+    config_service.update_settings({"system_prompt": "Be a translator."})
+
+    assert translate("12345 !!").success
+
+    assert sent_messages(provider) == [
+        {"role": "system", "content": "Be a translator."},
+        {"role": "user", "content": (
+            "Translate the following text to de.\n"
+            "If the source language is already de, return the original text unchanged.\n"
+            "\n"
+            "Text to translate:\n"
+            "12345 !!\n"
+        )},
+    ]
+
+
+def test_openai_gets_the_model_from_the_settings(provider):
+    config_service.update_settings({"openai_model": "gpt-own-model"})
+
+    translate(ENGLISH)
+
+    assert json.loads(provider.requests[0].body)["model"] == "gpt-own-model"
+
+
+def test_google_gets_the_model_from_the_settings(provider):
+    config_service.update_settings({
+        "api_provider": "google", "google_api_key": "AIza" + "x" * 35, "google_model": "gemini-own-model",
+    })
+    get_api_manager().reinitialize()
+
+    response = translate(ENGLISH)
+
+    assert (response.success, response.translated_text) == (True, "giraffe text")
+    assert "/models/gemini-own-model:generateContent" in provider.requests[0].url
+
+
+@pytest.mark.parametrize("text, source, target, form", [
+    (ENGLISH, "auto", "de", {"text": [ENGLISH], "source_lang": ["EN"], "target_lang": ["DE"]}),
+    (UKRAINIAN, "auto", "en", {"text": [UKRAINIAN], "source_lang": ["UK"], "target_lang": ["EN"]}),
+    ("12345 !!", "auto", "de", {"text": ["12345 !!"], "target_lang": ["DE"]}),
+])
+def test_deepl_gets_the_bare_text_and_the_languages(provider, text, source, target, form):
+    config_service.update_settings({"api_provider": "deepl", "auto_swap_en_ru": False})
+
+    assert translate(text, source, target).success
+
+    assert len(provider.requests) == 1
+    assert parse_qs(provider.requests[0].body) == form
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ("  padded \n", "padded"),
+    ('"quoted"', "quoted"),
+    ("'single'", "single"),
+    ("Translation: x", "x"),
+    ("Here's the translation: x", "x"),
+    (None, ""),
+])
+def test_model_answer_is_cleaned(provider, answer, expected):
+    provider.answer = answer
+
+    response = translate(ENGLISH)
+
+    assert (response.success, response.translated_text) == (True, expected)
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ("  padded \n", "padded"),
+    ('"quoted"', '"quoted"'),
+    ("Translation: x", "Translation: x"),
+])
+def test_deepl_answer_is_only_trimmed(provider, answer, expected):
+    config_service.update_settings({"api_provider": "deepl"})
+    provider.answer = answer
+
+    response = translate(ENGLISH)
+
+    assert (response.success, response.translated_text) == (True, expected)
+
+
+@pytest.mark.parametrize("style_name, style_prompt", [(" formal ", "Make it formal."), ("Gone", "Make it plain.")])
+def test_style_request(provider, style_name, style_prompt):
+    config_service.update_settings({"text_styles": STYLES})
+
+    assert style(ENGLISH, style_name).success
+
+    assert sent_messages(provider) == [
+        {"role": "system", "content": f"{style_prompt}\n\n{LANGUAGE_POLICY}\n- Input language code: en. Respond in en."},
+        {"role": "user", "content": f"Text to rewrite:\n{ENGLISH}\n"},
+    ]
+
+
+def test_style_request_for_text_without_letters_names_no_language(provider):
+    config_service.update_settings({"text_styles": STYLES})
+
+    assert style("12345 !!").success
+
+    assert sent_messages(provider) == [
+        {"role": "system", "content": f"Make it formal.\n\n{LANGUAGE_POLICY}"},
+        {"role": "user", "content": "Text to rewrite:\n12345 !!\n"},
+    ]
+
+
+def test_restyled_answer_is_cleaned(provider):
+    provider.answer = ' Translation: "x" \n'
+
+    response = style(ENGLISH)
+
+    assert (response.success, response.translated_text) == (True, "x")
+
+
+@pytest.mark.parametrize("styles, message", [
+    ([], "No style presets configured. Please add styles in settings."),
+    ([{"name": "Formal", "prompt": "  "}], "Selected style 'Formal' has empty prompt"),
+])
+def test_unusable_style_is_an_error_without_a_request(provider, styles, message):
+    config_service.update_settings({"text_styles": styles})
+
+    response = style(ENGLISH)
+
+    assert (response.success, response.translated_text) == (False, "")
+    assert response.error.message == message
+    assert provider.requests == []
+
+
+@pytest.mark.parametrize("request_text", [translate, style])
+def test_missing_model_is_an_error_without_a_request(provider, request_text):
+    config_service.update_settings({"openai_model": ""})
+
+    response = request_text(ENGLISH)
+
+    assert response.success is False
+    assert response.error.message == "No translation model is selected. Choose one in the settings."
+    assert provider.requests == []
+
+
+@pytest.mark.parametrize("request_text", [translate, style])
+@pytest.mark.parametrize("status, error_type", [
+    (401, APIErrorType.AUTHENTICATION),
+    (429, APIErrorType.RATE_LIMIT),
+    (500, APIErrorType.SERVER_ERROR),
+])
+def test_provider_error_is_reported_in_the_response(provider, mocker, request_text, status, error_type):
+    mocker.patch("tenacity.nap.time.sleep")
+    provider.status = status
+
+    response = request_text(ENGLISH)
+
+    assert (response.success, response.translated_text) == (False, "")
+    assert response.error.error_type == error_type
+
+
+@pytest.mark.parametrize("request_text", [translate, style])
+def test_without_any_client_the_request_fails(provider, request_text):
+    config_service.update_settings({"openai_api_key": None, "google_api_key": None, "deepl_api_key": None})
+    get_api_manager().reinitialize()
+
+    response = request_text(ENGLISH)
+
+    assert response.success is False
+    assert "is not available" in response.error.message
+    assert provider.requests == []
+
+
+def test_answer_without_choices_is_an_empty_text(provider):
+    provider.has_choices = False
+
+    response = translate(ENGLISH)
+
+    assert (response.success, response.translated_text) == (True, "")

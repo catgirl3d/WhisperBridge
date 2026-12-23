@@ -5,11 +5,16 @@ This file provides common fixtures for all tests.
 Note: Python path is configured via pyproject.toml's pythonpath setting.
 """
 
+import functools
+import json
 import logging
+import ssl
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from weakref import WeakSet
 
+import httpx
 import keyring
 import pytest
 from keyring.backends import null
@@ -20,6 +25,7 @@ from whisperbridge.core import config
 
 # Code running between tests (e.g. a timer of a closing window) must not reach the real profile either, so defaults are set for the whole process.
 keyring.set_keyring(null.Keyring())
+_shared_ssl_context = functools.cache(ssl.create_default_context)
 _profile_dir = tempfile.TemporaryDirectory(prefix="whisperbridge-tests-")
 config.get_config_path = lambda: Path(_profile_dir.name)
 
@@ -100,6 +106,49 @@ def loguru_caplog(caplog):
     except ValueError:
         # Handler already removed
         pass
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    """Fake network under the real app: what the provider replies, and what was sent to it.
+
+    `answer` is the content of the reply, `has_choices` whether the reply has choices at all, `status` its HTTP status.
+    """
+    from whisperbridge.core import api_manager as api_manager_module
+    from whisperbridge.services import ocr_service as ocr_module
+    from whisperbridge.services import translation_service as translation_module
+    from whisperbridge.services.config_service import config_service
+
+    fake = SimpleNamespace(answer="giraffe text", has_choices=True, status=200, requests=[])
+
+    def handle(_transport, request):
+        fake.requests.append(SimpleNamespace(url=str(request.url), body=request.read().decode()))
+        if fake.status != 200:
+            return httpx.Response(fake.status, json={"error": {"message": "rejected"}}, request=request)
+        if "deepl" in request.url.host:
+            return httpx.Response(200, json={"translations": [{"text": fake.answer}]}, request=request)
+        if "googleapis" in request.url.host:
+            content = {"parts": [{"text": fake.answer}], "role": "model"}
+            candidates = [{"content": content, "finishReason": "STOP"}] if fake.has_choices else []
+            return httpx.Response(200, json={"candidates": candidates}, request=request)
+        choices = [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": fake.answer}}]
+        body = {"id": "1", "object": "chat.completion", "created": 0, "model": "m",
+                "choices": choices if fake.has_choices else []}
+        return httpx.Response(200, content=json.dumps(body), headers={"content-type": "application/json"}, request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    monkeypatch.setattr(ssl, "create_default_context", _shared_ssl_context)  # 0.5 s for every new client
+    monkeypatch.setattr(api_manager_module, "_api_manager", None)
+    monkeypatch.setattr(translation_module, "_translation_service", None)
+    monkeypatch.setattr(ocr_module, "_ocr_service", None)
+    # No Google key: its client is slow to create, a test that needs it sets one
+    config_service.update_settings({
+        "api_provider": "openai",
+        "openai_api_key": "sk-" + "a" * 48,
+        "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
+    })
+    api_manager_module.init_api_manager()
+    return fake
 
 
 # ============================================================================

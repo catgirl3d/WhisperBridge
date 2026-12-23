@@ -104,10 +104,6 @@ class APIManager:
         """Check if API manager is initialized."""
         return self._is_initialized
 
-    def has_clients(self) -> bool:
-        """Check if any API clients are configured."""
-        return self._providers.has_any_clients()
-
     def has_current_provider(self) -> bool:
         """Check whether a client exists for the currently configured provider."""
         try:

@@ -210,28 +210,8 @@ def test_capture_worker_passes_ui_languages_without_detection_or_swap(qapp, mock
     worker.run()
 
     assert results == [["selected text", "translated", "ocr", None]]
-    translation_service.detect_language_sync.assert_not_called()
     translation_service.translate_text.assert_called_once_with(
         "selected text",
         ui_source_lang="auto",
         ui_target_lang="uk",
     )
-
-
-def test_translation_service_owns_detection_and_auto_swap(mocker):
-    """TranslationService resolves effective EN/RU direction from raw UI settings."""
-    class Settings:
-        auto_swap_en_ru = True
-        ui_target_language = "uk"
-
-    service = object.__new__(TranslationService)
-    service.detect_language_sync = mocker.Mock(return_value="en")
-    mocker.patch(
-        "whisperbridge.services.translation_service.config_service.get_settings",
-        return_value=Settings(),
-    )
-
-    source_lang, target_lang = service._determine_languages("selected text", "auto", "uk")
-
-    assert (source_lang, target_lang) == ("en", "ru")
-    service.detect_language_sync.assert_called_once_with("selected text")
