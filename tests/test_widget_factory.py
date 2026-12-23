@@ -8,7 +8,6 @@ Focus:
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
@@ -139,7 +138,6 @@ def test_vision_model_restore_prefers_unsaved_combo_value(qapp, mocker):
 
     dialog = SettingsDialog.__new__(SettingsDialog)
     dialog.openai_vision_model_combo = combo
-    dialog.current_settings = SimpleNamespace(openai_vision_model="gpt-5.4-mini")
     mocker.patch(
         "whisperbridge.ui_qt.settings_dialog.config_service.get_setting",
         return_value="gpt-5.4-mini",

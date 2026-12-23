@@ -17,12 +17,16 @@ def get_log_path() -> Path:
 
 def setup_logging(config_service: ConfigService):
     """Configure Loguru logger based on application settings."""
-    logger.remove()  # Remove default handler
+    # The first read loads settings.json: hold its warnings until the sinks below exist
+    early_messages = []
+    logger.remove()
+    logger.add(early_messages.append, level="WARNING")
 
     # Read settings with safe fallbacks
     log_level = (config_service.get_setting("log_level") or "INFO").upper()
     log_to_file = bool(config_service.get_setting("log_to_file") or False)
     max_log_size = int(config_service.get_setting("max_log_size") or 10)
+    logger.remove()
 
     # Check if console is available (not None in windowed builds)
     console_available = sys.stderr is not None
@@ -62,3 +66,5 @@ def setup_logging(config_service: ConfigService):
             logger.add(lambda msg: None, level=log_level)
 
     logger.info("Logger initialized")
+    for message in early_messages:
+        logger.log(message.record["level"].name, message.record["message"])

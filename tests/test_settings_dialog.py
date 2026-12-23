@@ -298,23 +298,14 @@ def test_failed_save_keeps_dialog_open(dialog, mocker):
     assert dialog.isVisible()
 
 
-def test_deleting_api_key_reinitializes_once_across_service_and_dialog(dialog, mocker):
-    service = ConfigService()
+def test_deleting_api_key_reinitializes_once_across_service_and_dialog(dialog, mocker, isolated_user_data):
+    isolated_user_data["openai_api_key"] = "existing-key"
     actual_manager = mocker.Mock()
     mocker.patch(
         "whisperbridge.core.api_manager.get_api_manager",
         return_value=actual_manager,
     )
-
-    settings_manager = mocker.Mock()
-    settings_manager._settings = Settings(openai_api_key="existing-key")
-    settings_manager.save_single_setting.side_effect = lambda key, value: setattr(
-        settings_manager._settings, key, ""
-    ) or True
-    settings_manager.get_settings.return_value = settings_manager._settings
-    service._settings_manager = settings_manager
-    service._settings = settings_manager._settings
-    settings_dialog_module.config_service.set_setting.side_effect = service.set_setting
+    settings_dialog_module.config_service.set_setting.side_effect = ConfigService().set_setting
 
     dialog._load_models = mocker.Mock()
     mocker.patch.object(
@@ -326,6 +317,7 @@ def test_deleting_api_key_reinitializes_once_across_service_and_dialog(dialog, m
     dialog._on_delete_api_key()
 
     actual_manager.reinitialize.assert_called_once_with()
+    assert isolated_user_data == {}
 
 
 def test_accepted_update_is_downloaded_and_restarts_app(dialog, mocker):
@@ -361,3 +353,9 @@ def test_failed_update_download_offers_manual_link_without_restart(dialog, mocke
     text = warning.call_args.args[2]
     assert "&lt;exe&gt;" in text
     assert RELEASES_PAGE in text
+
+
+def test_empty_model_list_does_not_overwrite_saved_model(dialog):
+    dialog.model_combo.clear()
+
+    assert "openai_model" not in dialog._build_settings_patch()

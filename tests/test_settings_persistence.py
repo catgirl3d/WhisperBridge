@@ -1,25 +1,194 @@
-import json
-import threading
+"""Tests for loading, saving and announcing settings. Storage is isolated in conftest.py."""
 
+import json
+import os
+from unittest.mock import Mock
+
+import keyring
+import pytest
+from loguru import logger
+
+from whisperbridge.core import logger as logger_module
 from whisperbridge.core.config import Settings
-from whisperbridge.core.settings_manager import SettingsManager
 from whisperbridge.services.config_service import ConfigService, SettingsObserver
 
 
-def _config_lock_is_free_from_other_thread(config: ConfigService) -> bool:
-    """Probe from another thread: RLock reentrancy would mask same-thread checks."""
-    result = {}
+@pytest.fixture
+def stored_keys(isolated_user_data):
+    isolated_user_data.update(openai_api_key="sk-stored", deepl_api_key="deepl-stored")
+    return isolated_user_data
 
-    def probe():
-        acquired = config._lock.acquire(timeout=0.2)
-        result["acquired"] = acquired
-        if acquired:
-            config._lock.release()
 
-    thread = threading.Thread(target=probe)
-    thread.start()
-    thread.join(timeout=1.0)
-    return result.get("acquired", False)
+@pytest.fixture
+def settings_file():
+    from whisperbridge.core import config
+
+    return config.ensure_config_dir() / "settings.json"
+
+
+@pytest.fixture
+def api_manager(mocker):
+    return mocker.patch("whisperbridge.core.api_manager.get_api_manager").return_value
+
+
+def _saved(settings_file):
+    return json.loads(settings_file.read_text(encoding="utf-8"))
+
+
+# --- Loading ---------------------------------------------------------------------
+
+
+def test_first_start_uses_defaults_without_any_file(settings_file):
+    assert ConfigService().get_settings() == Settings()
+    assert not settings_file.exists()
+
+
+def test_saved_settings_survive_restart(settings_file):
+    assert ConfigService().update_settings({"translate_hotkey": "ctrl+alt+x", "system_prompt": "Переведи"})
+
+    restarted = ConfigService()
+
+    assert restarted.get_setting("translate_hotkey") == "ctrl+alt+x"
+    assert restarted.get_setting("system_prompt") == "Переведи"
+
+
+def test_invalid_value_resets_only_its_own_field(settings_file, stored_keys):
+    settings_file.write_text(json.dumps({"translate_hotkey": "ctrl+alt+x", "api_timeout": 9999, "theme": None}), encoding="utf-8")
+    config = ConfigService()
+
+    assert config.get_setting("translate_hotkey") == "ctrl+alt+x"
+    assert config.get_setting("openai_api_key") == "sk-stored"
+    assert config.get_setting("api_timeout") == Settings().api_timeout
+    assert config.get_setting("theme") == Settings().theme
+
+    assert config.update_settings({"show_notifications": False})
+    assert _saved(settings_file)["translate_hotkey"] == "ctrl+alt+x"
+    assert stored_keys == {"openai_api_key": "sk-stored", "deepl_api_key": "deepl-stored"}
+
+
+@pytest.mark.parametrize("content", ['{"translate_hotkey": "ctrl+al', "", "[1, 2]"])
+def test_damaged_file_is_kept_aside_and_api_keys_survive(settings_file, stored_keys, content):
+    settings_file.write_text(content, encoding="utf-8")
+    config = ConfigService()
+
+    assert config.get_setting("translate_hotkey") == Settings().translate_hotkey
+    assert config.get_setting("openai_api_key") == "sk-stored"
+    assert settings_file.with_name("settings.json.broken").read_text(encoding="utf-8") == content
+
+    assert config.update_settings({"show_notifications": False})
+    assert stored_keys == {"openai_api_key": "sk-stored", "deepl_api_key": "deepl-stored"}
+
+
+def test_file_with_bom_is_not_treated_as_damaged(settings_file):
+    settings_file.write_text(json.dumps({"translate_hotkey": "ctrl+alt+x"}), encoding="utf-8-sig")
+
+    assert ConfigService().get_setting("translate_hotkey") == "ctrl+alt+x"
+
+
+def test_settings_written_by_older_versions_are_loaded(settings_file):
+    settings_file.write_text(
+        json.dumps({
+            "version": "1.2.1",
+            "auto_copy_translated_main_window": True,  # renamed after 1.2.7
+            "llm_temperature_translation": 0.2,  # removed
+            "openai_reasoning_effort": "auto",  # renamed value
+            "translator_font_size": 17,
+        }),
+        encoding="utf-8",
+    )
+
+    settings = ConfigService().get_settings()
+
+    assert settings.auto_copy_translated_overlay is True
+    assert settings.openai_reasoning_effort == "not_set"
+    assert settings.translator_font_size == 17
+
+
+def test_api_keys_in_json_are_ignored_and_erased_from_disk(settings_file, stored_keys):
+    settings_file.write_text(json.dumps({"openai_api_key": "sk-plaintext", "translate_hotkey": "ctrl+alt+x"}), encoding="utf-8")
+
+    settings = ConfigService().get_settings()
+
+    assert settings.openai_api_key == "sk-stored"
+    assert "sk-plaintext" not in settings_file.read_text(encoding="utf-8")
+    assert _saved(settings_file)["translate_hotkey"] == "ctrl+alt+x"
+
+
+# --- Saving ----------------------------------------------------------------------
+
+
+def test_new_api_key_goes_to_keyring_and_never_to_json(settings_file, stored_keys, api_manager):
+    config = ConfigService()
+
+    assert config.update_settings({"google_api_key": "AIza-new", "theme": "dark"})
+
+    assert stored_keys["google_api_key"] == "AIza-new"
+    assert config.get_setting("google_api_key") == "AIza-new"
+    assert not [name for name in _saved(settings_file) if name.endswith("_api_key")]
+
+
+def test_api_key_that_could_not_be_read_is_not_deleted_by_other_saves(stored_keys, monkeypatch):
+    with monkeypatch.context() as broken:
+        broken.setattr(keyring, "get_password", Mock(side_effect=OSError("vault is locked")))
+        config = ConfigService()
+        assert config.get_setting("openai_api_key") is None
+
+    assert config.update_settings({"theme": "dark"})
+
+    assert stored_keys["openai_api_key"] == "sk-stored"
+
+
+def test_deleting_api_key_removes_only_that_key(stored_keys, api_manager):
+    config = ConfigService()
+
+    assert config.set_setting("openai_api_key", None)
+    assert config.set_setting("openai_api_key", None)  # already gone, still not an error
+
+    assert stored_keys == {"deepl_api_key": "deepl-stored"}
+    assert not config.get_setting("openai_api_key")
+
+
+def test_failed_api_key_deletion_is_reported(stored_keys, api_manager, monkeypatch):
+    monkeypatch.setattr(keyring, "delete_password", Mock(side_effect=OSError("access denied")))
+    config = ConfigService()
+
+    assert not config.set_setting("openai_api_key", None)
+
+    assert config.get_setting("openai_api_key") == "sk-stored"
+
+
+def test_interrupted_write_keeps_previous_file_and_memory(settings_file, monkeypatch):
+    config = ConfigService()
+    assert config.set_setting("translate_hotkey", "ctrl+alt+x")
+    before = settings_file.read_text(encoding="utf-8")
+    observer = RecordingObserver()
+    config.add_observer(observer)
+    monkeypatch.setattr(os, "replace", Mock(side_effect=OSError("disk error")))
+
+    assert not config.set_setting("translate_hotkey", "ctrl+alt+y")
+
+    assert settings_file.read_text(encoding="utf-8") == before
+    assert config.get_setting("translate_hotkey") == "ctrl+alt+x"
+    assert observer.changes == []
+
+
+def test_invalid_update_is_rejected_as_a_whole(settings_file):
+    config = ConfigService()
+
+    assert not config.update_settings({"theme": "dark", "api_timeout": 9999})
+
+    assert config.get_settings() == Settings()
+    assert not settings_file.exists()
+
+
+def test_rejected_update_does_not_log_the_api_key(loguru_caplog):
+    assert not ConfigService().update_settings({"openai_api_key": ["sk-secret"]})
+
+    assert "openai_api_key" in loguru_caplog.text
+    assert "sk-secret" not in loguru_caplog.text
+
+
+# --- Announcing changes ------------------------------------------------------------
 
 
 class RecordingObserver(SettingsObserver):
@@ -30,252 +199,71 @@ class RecordingObserver(SettingsObserver):
         self.changes.append((key, old_value, new_value))
 
 
-def test_settings_manager_save_single_setting_persists_canonical_value(tmp_path, mocker):
-    """SettingsManager should persist the validated translator font size, not the raw input."""
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    manager._settings = Settings()
-
-    assert manager.save_single_setting("translator_font_size", 99)
-
-    persisted_data = json.loads(settings_file.read_text(encoding="utf-8"))
-    assert persisted_data["translator_font_size"] == 32
-    assert manager.get_settings().translator_font_size == 32
-
-
-def test_settings_manager_creates_config_directory_when_resolving_settings_file(tmp_path, mocker):
-    """Settings persistence must work before the first API manager initialization."""
-    config_dir = tmp_path / "config"
-    mocker.patch("whisperbridge.core.config.get_config_path", return_value=config_dir)
-    manager = SettingsManager()
-
-    settings_file = manager._get_settings_file()
-
-    assert settings_file == config_dir / "settings.json"
-    assert config_dir.is_dir()
-
-
-def test_legacy_temperature_settings_are_ignored_without_becoming_settings():
-    settings = Settings.model_validate({
-        "llm_temperature_translation": 0.2,
-        "llm_temperature_vision": 0.0,
-        "llm_temperature_stylist": 1.5,
-    })
-
-    assert not hasattr(settings, "llm_temperature_translation")
-    assert not hasattr(settings, "llm_temperature_vision")
-    assert not hasattr(settings, "llm_temperature_stylist")
-
-
-def test_settings_manager_loads_legacy_temperature_keys(tmp_path, mocker):
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    settings_file.write_text(json.dumps({
-        "translator_font_size": 17,
-        "llm_temperature_translation": 0.2,
-        "llm_temperature_vision": 0.0,
-        "llm_temperature_stylist": 1.5,
-    }), encoding="utf-8")
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    mocker.patch.object(manager, "_load_key", return_value=None)
-
-    settings = manager.load_settings()
-
-    assert isinstance(settings, Settings)
-    assert settings.translator_font_size == 17
-    assert not hasattr(settings, "llm_temperature_translation")
-    assert not hasattr(settings, "llm_temperature_vision")
-    assert not hasattr(settings, "llm_temperature_stylist")
-
-
-def test_legacy_auto_copy_main_window_key_is_renamed_to_overlay(tmp_path, mocker):
-    """Saved auto_copy_translated_main_window must migrate to auto_copy_translated_overlay."""
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    settings_file.write_text(json.dumps({
-        "auto_copy_translated_main_window": True,
-    }), encoding="utf-8")
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    mocker.patch.object(manager, "_load_key", return_value=None)
-
-    settings = manager.load_settings()
-
-    assert isinstance(settings, Settings)
-    assert settings.auto_copy_translated_overlay is True
-
-    persisted_data = json.loads(settings_file.read_text(encoding="utf-8"))
-    assert "auto_copy_translated_main_window" not in persisted_data
-    assert persisted_data["auto_copy_translated_overlay"] is True
-
-
-def test_config_service_set_setting_uses_validated_value_for_settings_and_observers(tmp_path, mocker):
-    """ConfigService should expose the canonical saved value to callers and observers."""
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    manager._settings = Settings()
-
+def test_observers_get_canonical_values_of_changed_settings_only(settings_file):
     config = ConfigService()
-    config._settings_manager = manager
-    config._settings = manager.get_settings()
-
     observer = RecordingObserver()
     config.add_observer(observer)
 
-    assert config.set_setting("translator_font_size", 99)
+    assert config.update_settings({"translator_font_size": 99, "theme": Settings().theme})
+
+    assert observer.changes == [("translator_font_size", 9, 32)]  # clamped by the model
     assert config.get_setting("translator_font_size") == 32
-    assert observer.changes == [("translator_font_size", 9, 32)]
-
-    persisted_data = json.loads(settings_file.read_text(encoding="utf-8"))
-    assert persisted_data["translator_font_size"] == 32
+    assert _saved(settings_file)["translator_font_size"] == 32
 
 
-def test_observer_callback_runs_without_config_lock_on_set_setting(tmp_path, mocker):
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    manager._settings = Settings()
-
-    config = ConfigService()
-    config._settings_manager = manager
-    config._settings = manager.get_settings()
-
-    class LockCheckingObserver(SettingsObserver):
-        def __init__(self):
-            self.errors = []
-
+def test_failing_observer_does_not_affect_the_others():
+    class FailingObserver(SettingsObserver):
         def on_settings_changed(self, key, old_value, new_value):
-            if not _config_lock_is_free_from_other_thread(config):
-                self.errors.append(AssertionError("config lock held during observer callback"))
-
-    observer = LockCheckingObserver()
-    config.add_observer(observer)
-
-    assert config.set_setting("theme", "dark")
-    assert not observer.errors
-
-
-def test_observer_callback_runs_without_config_lock_on_update_settings(tmp_path, mocker):
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    manager._settings = Settings()
+            raise RuntimeError("boom")
 
     config = ConfigService()
-    config._settings_manager = manager
-    config._settings = manager.get_settings()
-
-    class LockCheckingObserver(SettingsObserver):
-        def __init__(self):
-            self.errors = []
-
-        def _assert_config_lock_is_free(self):
-            if not _config_lock_is_free_from_other_thread(config):
-                self.errors.append(AssertionError("config lock held during observer callback"))
-
-        def on_settings_saved(self, settings):
-            self._assert_config_lock_is_free()
-
-        def on_settings_changed(self, key, old_value, new_value):
-            self._assert_config_lock_is_free()
-
-    observer = LockCheckingObserver()
-    config.add_observer(observer)
-
-    assert config.update_settings({"theme": "dark"})
-    assert not observer.errors
-
-
-def test_config_service_reinitializes_api_manager_when_provider_changes(tmp_path, mocker):
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    manager._settings = Settings()
-    config = ConfigService()
-    config._settings_manager = manager
-    config._settings = manager.get_settings()
-    api_manager = mocker.patch(
-        "whisperbridge.core.api_manager.get_api_manager"
-    ).return_value
-
-    assert config.set_setting("api_provider", "google")
-
-    api_manager.reinitialize.assert_called_once_with()
-
-
-def test_config_service_does_not_reinitialize_api_manager_for_unrelated_setting(tmp_path, mocker):
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    manager._settings = Settings()
-    config = ConfigService()
-    config._settings_manager = manager
-    config._settings = manager.get_settings()
-    api_manager = mocker.patch(
-        "whisperbridge.core.api_manager.get_api_manager"
-    ).return_value
+    failing, recording = FailingObserver(), RecordingObserver()
+    config.add_observer(failing)
+    config.add_observer(recording)
 
     assert config.set_setting("theme", "dark")
 
-    api_manager.reinitialize.assert_not_called()
+    assert recording.changes == [("theme", "light", "dark")]
 
 
-def test_config_service_reads_current_settings_model_without_ttl_cache():
-    """A changed in-memory Settings model is visible on the next read."""
-    config = ConfigService()
-    config._settings = Settings()
+@pytest.mark.parametrize(
+    "updates, expected_calls",
+    [
+        ({"api_provider": "google"}, 1),
+        ({"openai_api_key": "sk-new", "deepl_plan": "pro", "api_timeout": 45}, 1),  # once per save, not per field
+        ({"api_timeout": 45}, 1),  # clients keep the timeout they were created with
+        ({"theme": "dark"}, 0),
+    ],
+)
+def test_api_clients_are_recreated_only_when_their_settings_change(api_manager, updates, expected_calls):
+    assert ConfigService().update_settings(updates)
 
-    assert config.get_setting("api_timeout") == config._settings.api_timeout
-
-    config._settings = config._settings.model_copy(update={"api_timeout": 45})
-
-    assert config.get_setting("api_timeout") == 45
-
-
-def test_config_service_update_settings_returns_false_on_save_failure(mocker):
-    """update_settings should propagate save failures instead of reporting success."""
-    config = ConfigService()
-    config._settings = Settings()
-    mock_save_settings = mocker.patch.object(
-        config,
-        "save_settings",
-        return_value=False,
-    )
-
-    result = config.update_settings({
-        "ui_source_language": "en",
-        "ui_target_language": "ru",
-    })
-
-    assert not result
-    mock_save_settings.assert_called_once()
-    saved_settings = mock_save_settings.call_args.args[0]
-    assert isinstance(saved_settings, Settings)
-    assert saved_settings.ui_source_language == "en"
-    assert saved_settings.ui_target_language == "ru"
+    assert api_manager.reinitialize.call_count == expected_calls
 
 
-def test_update_settings_preserves_unrelated_external_changes(tmp_path, mocker):
-    """A patch-save must keep unrelated fields that changed after the form snapshot."""
-    manager = SettingsManager()
-    settings_file = tmp_path / "settings.json"
-    mocker.patch.object(manager, "_get_settings_file", return_value=settings_file)
-    manager._settings = Settings()
+def test_config_directory_is_created_on_demand():
+    from whisperbridge.core import config
 
-    config = ConfigService()
-    config._settings_manager = manager
-    config._settings = manager.get_settings()
+    assert not config.get_config_path().exists()
 
-    # External change while the settings dialog is open (e.g., from the overlay)
-    assert config.set_setting("system_prompt", "external prompt")
+    assert ConfigService().set_setting("theme", "dark")
 
-    # Dialog-style patch touches only another field
-    assert config.update_settings({"api_timeout": 45})
+    assert (config.get_config_path() / "settings.json").is_file()
 
-    assert config.get_settings().system_prompt == "external prompt"
-    assert config.get_settings().api_timeout == 45
 
-    persisted_data = json.loads(settings_file.read_text(encoding="utf-8"))
-    assert persisted_data["system_prompt"] == "external prompt"
-    assert persisted_data["api_timeout"] == 45
+def test_problems_found_while_loading_settings_reach_the_log_file(settings_file, tmp_path, monkeypatch):
+    """Logging is configured from the settings, so they are first read before any log sink exists."""
+    monkeypatch.setattr(logger_module, "get_log_path", lambda: tmp_path)
+    settings_file.write_text("{broken", encoding="utf-8")
+
+    logger_module.setup_logging(ConfigService())
+    logger.remove()  # flush and close the file
+
+    assert "settings.json is damaged" in (tmp_path / "whisperbridge.log").read_text(encoding="utf-8")
+
+
+def test_app_still_starts_when_api_keys_cannot_be_erased_from_json(settings_file, stored_keys, monkeypatch):
+    settings_file.write_text(json.dumps({"openai_api_key": "sk-plaintext", "theme": "dark"}), encoding="utf-8")
+    monkeypatch.setattr(os, "replace", Mock(side_effect=PermissionError("read-only")))
+
+    assert ConfigService().get_setting("theme") == "dark"

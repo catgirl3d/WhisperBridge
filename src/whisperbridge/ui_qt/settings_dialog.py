@@ -323,8 +323,6 @@ class SettingsDialog(QDialog, SettingsObserver):
         self.setModal(False)  # Non-modal dialog
         self.resize(500, 600)
 
-        # Initialize current settings first from config service
-        self.current_settings = config_service.get_settings()
         # Model values auto-selected at load time (not user changes)
         self._loaded_model_defaults: Dict[str, str] = {}
 
@@ -970,9 +968,7 @@ class SettingsDialog(QDialog, SettingsObserver):
             if hasattr(self, "deepl_plan_combo"):
                 self.deepl_plan_combo.setVisible(is_deepl)
                 if is_deepl:
-                    # Initialize from settings with fallback
-                    current_plan = getattr(self.current_settings, "deepl_plan", None) or config_service.get_setting("deepl_plan") or "free"
-                    self.deepl_plan_combo.setCurrentText(current_plan)
+                    self.deepl_plan_combo.setCurrentText(config_service.get_settings().deepl_plan)
 
         elif control_type == "reasoning_effort":
             is_openai = provider == "openai"
@@ -1006,8 +1002,6 @@ class SettingsDialog(QDialog, SettingsObserver):
         if settings is None:
             # Read the authoritative in-memory state; no forced disk reload
             settings = config_service.get_settings()
-        self.current_settings = settings
-        # logger.debug(f"Loading settings - theme: '{settings.theme}'")
 
         for key, (widget, _, setter) in self.settings_map.items():
             value = getattr(settings, key, None)
@@ -1105,7 +1099,7 @@ class SettingsDialog(QDialog, SettingsObserver):
         # A load-time fallback default counts as baseline until the user changes it.
         provider = self._get_current_provider()
         model_text = self.model_combo.currentText().strip()
-        if requires_model_selection(provider) and model_text not in self.MODEL_PLACEHOLDERS:
+        if requires_model_selection(provider) and model_text and model_text not in self.MODEL_PLACEHOLDERS:
             model_key = f"{provider}_model"
             effective_baseline = self._loaded_model_defaults.get(
                 model_key, getattr(baseline, model_key, None)
@@ -1166,9 +1160,6 @@ class SettingsDialog(QDialog, SettingsObserver):
 
         if reply == QMessageBox.StandardButton.Yes:
             try:
-                # Use ConfigService as the single source of truth.
-                # This will route secure deletion through SettingsManager.save_single_setting(...)
-                # and emit "changed" notifications to observers.
                 key_name = f"{provider}_api_key"
                 if config_service.set_setting(key_name, None):
                     # Clear the field for the current provider
@@ -1415,10 +1406,7 @@ class SettingsDialog(QDialog, SettingsObserver):
         if current_model:
             return current_model
 
-        return (
-            getattr(self.current_settings, "openai_vision_model", None)
-            or config_service.get_setting("openai_vision_model")
-        )
+        return config_service.get_setting("openai_vision_model")
 
     def _apply_openai_vision_models_to_ui(
         self,
@@ -1475,29 +1463,9 @@ class SettingsDialog(QDialog, SettingsObserver):
     # SettingsObserver methods
     def on_settings_changed(self, key: str, old_value, new_value):
         """Called when a setting value changes."""
-        if key == "theme":
-            logger.debug(f"Theme setting changed from {old_value} to {new_value}")
-            # Update current settings
-            self.current_settings = config_service.get_settings()
-            # Update the theme combo box to reflect the change
-            if hasattr(self, "theme_combo"):
-                self.theme_combo.setCurrentText(new_value)
-        elif key == "auto_swap_en_ru":
+        if key == "auto_swap_en_ru":
             logger.debug(f"Auto-swap setting changed from {old_value} to {new_value}")
             self.ocr_auto_swap_checkbox.setChecked(bool(new_value))
-
-    def on_settings_loaded(self, settings):
-        """Called when settings are loaded."""
-        logger.debug("Settings loaded")
-        self.current_settings = settings
-        self._load_settings(settings=settings)
-
-    def on_settings_saved(self, settings):
-        """Called when settings are saved."""
-        logger.debug("Settings saved")
-        # API manager reinitialization is now handled by ConfigService
-        # Now, update the dialog's state with the new settings
-        self.current_settings = settings
 
     def _load_models_from_key_input(self):
         """Slot for the debounce timer to reload models based on API key input."""
