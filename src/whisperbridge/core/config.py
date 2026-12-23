@@ -233,6 +233,7 @@ class Settings(BaseSettings):
     # UI Settings
     theme: str = Field(default="light", description="UI theme")
     overlay_window_geometry: Optional[List[int]] = Field(default=None, description="Overlay window geometry [x, y, width, height]")
+    reader_window_geometry: Optional[List[int]] = Field(default=None, description="Reader window geometry [x, y, width, height]")
 
     # Translator UI Settings
     compact_view: bool = Field(default=False, description="Compact view for translator window (hides labels and buttons)")

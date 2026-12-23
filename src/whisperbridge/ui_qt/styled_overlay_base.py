@@ -8,30 +8,15 @@ Configuration Guidelines:
 - Python sets identity/state (objectName, properties); QSS handles visuals.
 """
 
-
-import sys
-import os
 from pathlib import Path
+from typing import Callable, Optional
 
-# Add src to path for direct execution
-src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-if src_path not in sys.path:
-    sys.path.insert(0, src_path)
-
-from typing import Callable, Optional, Union
-
-from loguru import logger
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..services.config_service import config_service
+from .minibar_overlay import MiniBarOverlay
 from .widget_factory import create_widget as _create_widget
 from .widget_factory import make_icon_from_spec as _make_icon_from_spec
 
@@ -65,7 +50,6 @@ WINDOW_CONTROLS_ICONS = {
 TOP_CONTROLS_CONFIG = {
     'title_label': {
         'object_name': 'overlayTitleLabel',
-        'text': ''  # set by caller as needed
     },
     'settings_button': {
         'object_name': 'settingsBtnTop',
@@ -110,6 +94,8 @@ class StyledOverlayWindow(QWidget):
       - optionally call add_settings_button() to attach a settings button
     """
 
+    GEOMETRY_SETTING = "overlay_window_geometry"
+
     def __init__(self, title: str = "Overlay"):
         super().__init__()
 
@@ -138,7 +124,6 @@ class StyledOverlayWindow(QWidget):
         # Title (simple header label)
         self._title_label = self._create_top_label(title)
         self._title_label.setFont(QFont(*WINDOW_CONFIG['title_font']))
-        self.set_title(title)
         self._root_layout.addWidget(self._title_label)
 
         # Content layout for subclasses to populate
@@ -147,12 +132,10 @@ class StyledOverlayWindow(QWidget):
         self.content_layout.setSpacing(WINDOW_CONFIG['content_layout_spacing'])
         self._root_layout.addLayout(self.content_layout)
 
-
         # ----- Top-right control buttons (settings is optional) -----
         self.settings_btn_top: Optional[QPushButton] = None
         self.collapse_btn_top: Optional[QPushButton] = None
         self.close_btn_top: Optional[QPushButton] = None
-        self._top_button_padding = WINDOW_CONFIG['top_button_padding']
         self._create_default_top_buttons()
 
         # ----- Drag/Resize state -----
@@ -162,12 +145,10 @@ class StyledOverlayWindow(QWidget):
         self._resizing = False
         self._resize_start_pos = QPoint()
         self._resize_start_geometry = QRect()
-        self._resize_margin = RESIZE_CONFIG['margin']
         self._resize_mode: Optional[str] = None  # e.g., "right", "bottom-right", etc.
 
         # ----- Minibar integration -----
-        self._minibar = None  # type: ignore[assignment]
-        self._expanded_geometry: Optional[QRect] = None
+        self._minibar: Optional[MiniBarOverlay] = None
 
         # Restore geometry on initialization
         self.restore_geometry()
@@ -176,79 +157,30 @@ class StyledOverlayWindow(QWidget):
     # Public helpers
     # -------------------------------------------------------------------------
 
-    def set_title(self, text: str) -> None:
-        """Set window header title."""
-        self._title_label.setText(text)
+    def add_settings_button(self, on_click: Callable[[], None]) -> None:
+        """Add a settings button to the top-right controls."""
+        self.settings_btn_top = self._create_top_button('settings_button')
+        self.settings_btn_top.setParent(self)
+        self.settings_btn_top.clicked.connect(on_click)
+        self._position_top_buttons()
 
-    def get_title(self) -> str:
-        """Get window header title."""
-        return self._title_label.text()
-
-    def add_settings_button(self, on_click: Optional[Callable[[], None]] = None) -> QPushButton:
-        """
-        Add a settings button to the top-right controls.
-        Returns the created button so subclasses can further customize (icon/tooltip).
-        """
-        if self.settings_btn_top is None:
-            btn = self._create_top_button('settings_button')
-            btn.setParent(self)
-            if callable(on_click):
-                btn.clicked.connect(on_click)
-            self.settings_btn_top = btn
-            self._position_top_buttons()
-        return self.settings_btn_top
-
-    def show_window(self, position: Optional[Union[QPoint, tuple[int, int]]] = None) -> None:
-        """Show the window at optional position and bring to front."""
-        if position is not None:
-            if isinstance(position, QPoint):
-                self.move(position)
-            else:
-                x, y = position
-                self.move(x, y)
+    def show_window(self) -> None:
+        """Show the window and bring it to front."""
         self.show()
-        try:
-            self.raise_()
-            self.activateWindow()
-        except Exception:
-            pass
+        self.raise_()
+        self.activateWindow()
 
     def restore_geometry(self) -> None:
         """Restore window geometry from settings."""
-        try:
-            settings = config_service.get_settings()
-            if settings.overlay_window_geometry and len(settings.overlay_window_geometry) == 4:
-                geometry = QRect(*settings.overlay_window_geometry)
-                self.setGeometry(geometry)
-                logger.debug(f"Overlay window geometry restored: {geometry}")
-            else:
-                logger.debug("No saved overlay window geometry found, using defaults")
-        except Exception as e:
-            logger.error(f"Failed to restore overlay window geometry: {e}")
+        geometry = getattr(config_service.get_settings(), self.GEOMETRY_SETTING)
+        if geometry and len(geometry) == 4:
+            self.setGeometry(QRect(*geometry))
 
     def capture_geometry(self) -> None:
-        """Capture and save current window geometry."""
-        try:
-            geometry = self.geometry()
-            geometry_data = [geometry.x(), geometry.y(), geometry.width(), geometry.height()]
-
-            # Update settings only if geometry changed to avoid unnecessary full writes
-            try:
-                current = config_service.get_settings()
-                current_geometry = getattr(current, "overlay_window_geometry", None)
-            except Exception:
-                current_geometry = None
-
-            if current_geometry != geometry_data:
-                # Use update_settings to change a single field (validates and saves safely)
-                if config_service.update_settings({"overlay_window_geometry": geometry_data}):
-                    logger.debug(f"Overlay window geometry captured and saved: {geometry_data}")
-                else:
-                    logger.error(f"Failed to persist overlay window geometry: {geometry_data}")
-            else:
-                logger.debug("Overlay window geometry unchanged; skipping save.")
-        except Exception as e:
-            logger.error(f"Failed to capture overlay window geometry: {e}")
+        """Save the current window geometry if it changed."""
+        geometry = list(self.geometry().getRect())
+        if geometry != getattr(config_service.get_settings(), self.GEOMETRY_SETTING):
+            config_service.set_setting(self.GEOMETRY_SETTING, geometry)
 
     # -------------------------------------------------------------------------
     # Default control buttons
@@ -286,21 +218,17 @@ class StyledOverlayWindow(QWidget):
 
     def _position_top_buttons(self) -> None:
         """Position the top-right control buttons with padding."""
-        padding = getattr(self, "_top_button_padding", WINDOW_CONFIG['top_button_padding'])
-        top_offset = padding.get("top", WINDOW_CONFIG['top_button_padding']['top'])
-        right_offset = padding.get("right", WINDOW_CONFIG['top_button_padding']['right'])
-        spacing = padding.get("left", WINDOW_CONFIG['top_button_padding']['left'])
-
+        padding = WINDOW_CONFIG['top_button_padding']
         buttons = [self.close_btn_top, self.collapse_btn_top, self.settings_btn_top]
-        current_x = self.width() - right_offset
+        current_x = self.width() - padding['right']
 
         for button in buttons:
             if not button:
                 continue
             size = button.size()
             current_x -= size.width()
-            button.move(max(0, current_x), top_offset)
-            current_x -= spacing
+            button.move(max(0, current_x), padding['top'])
+            current_x -= padding['left']
 
     # -------------------------------------------------------------------------
     # Drag + edge-resize support (frameless)
@@ -375,11 +303,7 @@ class StyledOverlayWindow(QWidget):
             self._resizing = False
             self._resize_mode = None
             # Update cursor according to current hover position
-            try:
-                pos = event.position().toPoint()
-                self._update_cursor_for_mode(self._hit_test_resize(pos))
-            except Exception:
-                self.setCursor(Qt.ArrowCursor)
+            self._update_cursor_for_mode(self._hit_test_resize(event.position().toPoint()))
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -394,7 +318,7 @@ class StyledOverlayWindow(QWidget):
 
     def _hit_test_resize(self, pos: QPoint) -> Optional[str]:
         r = self.rect()
-        margin = getattr(self, "_resize_margin", RESIZE_CONFIG['margin'])
+        margin = RESIZE_CONFIG['margin']
 
         left = pos.x() <= margin
         right = pos.x() >= r.width() - margin
@@ -444,105 +368,41 @@ class StyledOverlayWindow(QWidget):
     # -------------------------------------------------------------------------
 
     def collapse_to_minibar(self) -> None:
-        """Collapse the window to a detachable MiniBar."""
-        # Save current geometry to restore later
-        try:
-            self._expanded_geometry = QRect(self.geometry())
-        except Exception:
-            self._expanded_geometry = self.geometry()
-
-        # Create MiniBar if not existing
+        """Replace the window with a minibar at its top-right corner."""
         if self._minibar is None:
-            # Lazy import to avoid cycles
-            from whisperbridge.ui_qt.minibar_overlay import MiniBarOverlay  # local import
-            self._minibar = MiniBarOverlay(self, self.restore_from_minibar)
-            try:
-                # Sync minibar title with the owner's title
-                try:
-                    self._minibar.set_title(self.get_title())
-                except Exception:
-                    pass
-                self._minibar.adjustSize()
-            except Exception:
-                pass
+            self._minibar = MiniBarOverlay(
+                self._title_label.text(), on_expand=self.restore_from_minibar, on_close=self.dismiss
+            )
+            self._minibar.adjustSize()
 
-        # Position minibar so its right edge aligns with window's right edge
-        g = self.geometry()
-        minibar_w = self._minibar.width() if self._minibar else 180
-        minibar_x = g.x() + g.width() - minibar_w
-        minibar_y = g.y()
-        if self._minibar:
-            try:
-                # Sync minibar title with current window title
-                self._minibar.set_title(self.get_title())
-            except Exception:
-                pass
-            self._minibar.show_at((minibar_x, minibar_y))
-
-        # Hide this window (do NOT mark destroyed)
+        self._minibar.move(self.x() + self.width() - self._minibar.width(), self.y())
+        self._minibar.show()
+        self._minibar.raise_()
+        self._minibar.activateWindow()
         self.hide()
 
     def restore_from_minibar(self) -> None:
-        """Restore the window from the MiniBar to its last geometry; align top-right."""
-        minibar_geom = None
-        try:
-            if self._minibar:
-                try:
-                    minibar_geom = self._minibar.frameGeometry()
-                except Exception:
-                    minibar_geom = self._minibar.geometry()
-        except Exception:
-            minibar_geom = None
+        """Show the window again with its top-right corner where the minibar is."""
+        self.move(self._minibar.x() + self._minibar.width() - self.width(), self._minibar.y())
+        self.show_window()
 
-        if self._expanded_geometry is not None:
-            g = QRect(self._expanded_geometry)
-            if minibar_geom is not None:
-                minibar_right = minibar_geom.x() + minibar_geom.width()
-                minibar_top = minibar_geom.y()
-                left = minibar_right - g.width()
-                g.moveTopLeft(QPoint(left, minibar_top))
-            self.setGeometry(g)
-        elif minibar_geom is not None:
-            minibar_right = minibar_geom.x() + minibar_geom.width()
-            minibar_top = minibar_geom.y()
-            left = minibar_right - self.width()
-            self.move(left, minibar_top)
-
-        self.show()
-        try:
-            self.raise_()
-            self.activateWindow()
-        except Exception:
-            pass
-
+    def showEvent(self, event):
+        """The window and its minibar are never visible together."""
+        super().showEvent(event)
         if self._minibar:
-            try:
-                self._minibar.hide()
-            except Exception:
-                pass
+            self._minibar.hide()
 
+    def hideEvent(self, event):
+        """Save the geometry whenever the window leaves the screen: at exit Qt hides it before our shutdown code runs."""
+        super().hideEvent(event)
+        self.capture_geometry()
 
     # -------------------------------------------------------------------------
     # Unified dismiss/close behavior
     # -------------------------------------------------------------------------
 
     def dismiss(self) -> None:
-        """
-        Default dismiss behavior for overlay windows:
-        - close minibar if present
-        - capture geometry before hiding
-        - hide self (do not destroy)
-        Subclasses may override to provide different policy.
-        """
-        # Capture geometry before hiding
-        self.capture_geometry()
-
-        try:
-            if hasattr(self, "_minibar") and self._minibar:
-                try:
-                    self._minibar.close()
-                finally:
-                    self._minibar = None
-        except Exception:
-            pass
+        """Hide the window together with its minibar."""
+        if self._minibar:
+            self._minibar.hide()
         self.hide()

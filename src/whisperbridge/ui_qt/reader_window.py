@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QPushButton,
     QTextEdit,
-    QVBoxLayout,
     QSizePolicy,
 )
 
@@ -71,6 +70,8 @@ READER_LABEL_CONFIG = {
 class ReaderWindow(StyledOverlayWindow):
     """Reader window for displaying translated text in a comfortable reading format."""
 
+    GEOMETRY_SETTING = "reader_window_geometry"
+
     def __init__(self):
         """Initialize the reader window."""
         super().__init__(title="Reader")
@@ -78,26 +79,18 @@ class ReaderWindow(StyledOverlayWindow):
         self._init_ui()
         logger.debug("ReaderWindow initialized")
 
-    def _create_widget_from_config(self, widget_type: str, config_key: str, widget_class, **kwargs):
-        """Generic factory method to create widgets from configuration dictionaries."""
-        config_maps = {
-            'button': READER_BUTTON_CONFIG,
-            'label': READER_LABEL_CONFIG,
-        }
-        return _create_widget(config_maps, widget_type, config_key, widget_class, **kwargs)
-
     def _init_ui(self):
         """Initialize the main UI widgets."""
         # Text display area
-        self.text_display, _ = self._create_widget_from_config('label', 'text_display', QTextEdit)
+        self.text_display, _ = _create_widget({'label': READER_LABEL_CONFIG}, 'label', 'text_display', QTextEdit)
         self.text_display.setReadOnly(True)
         self.text_display.setAcceptRichText(False)
         self.text_display.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.text_display.setFont(QFont(READER_WINDOW_CONFIG['font_family'], self._current_font_size))
 
         # Font size control buttons
-        self.decrease_font_btn = self._create_decrease_button()
-        self.increase_font_btn = self._create_increase_button()
+        self.decrease_font_btn = self._create_font_button("decrease")
+        self.increase_font_btn = self._create_font_button("increase")
 
         # Connect button signals
         self.decrease_font_btn.clicked.connect(self._decrease_font_size)
@@ -117,45 +110,14 @@ class ReaderWindow(StyledOverlayWindow):
         # Set minimum size for comfortable reading
         self.setMinimumSize(*READER_WINDOW_CONFIG['minimum_size'])
 
-    def _create_decrease_button(self) -> QPushButton:
-        """Create the decrease font size button using configuration."""
-        btn, config = self._create_widget_from_config("button", "decrease", QPushButton)
-        btn_config = READER_BUTTON_CONFIG["font_controls"]
-
-        # Apply icon via shared helper (qtawesome)
-        icon = _wf_make_qta_icon({"icon": config.get("icon"), "color": btn_config.get("icon_color")})
-        if not icon.isNull():
-            btn.setIcon(icon)
-
-        btn.setToolTip(config["tooltip"])
-
-        # Apply shared size/icon_size from font_controls if not set in specific config
-        if "size" not in config:
-            btn.setFixedSize(*btn_config["size"])
-        if "icon_size" not in config:
-            btn.setIconSize(QSize(*btn_config["icon_size"]))
-
-        return btn
-
-    def _create_increase_button(self) -> QPushButton:
-        """Create the increase font size button using configuration."""
-        btn, config = self._create_widget_from_config("button", "increase", QPushButton)
-        btn_config = READER_BUTTON_CONFIG["font_controls"]
-
-        # Apply icon via shared helper (qtawesome)
-        icon = _wf_make_qta_icon({"icon": config.get("icon"), "color": btn_config.get("icon_color")})
-        if not icon.isNull():
-            btn.setIcon(icon)
-
-        btn.setToolTip(config["tooltip"])
-
-        # Apply shared size/icon_size from font_controls if not set in specific config
-        if "size" not in config:
-            btn.setFixedSize(*btn_config["size"])
-        if "icon_size" not in config:
-            btn.setIconSize(QSize(*btn_config["icon_size"]))
-
-        return btn
+    def _create_font_button(self, key: str) -> QPushButton:
+        """Create a font size button; the size and icon color are common to both."""
+        button, config = _create_widget({"button": READER_BUTTON_CONFIG}, "button", key, QPushButton)
+        common = READER_BUTTON_CONFIG["font_controls"]
+        button.setIcon(_wf_make_qta_icon({"icon": config["icon"], "color": common["icon_color"]}))
+        button.setFixedSize(*common["size"])
+        button.setIconSize(QSize(*common["icon_size"]))
+        return button
 
     def _decrease_font_size(self):
         """Decrease the font size of the text display."""
@@ -182,8 +144,3 @@ class ReaderWindow(StyledOverlayWindow):
         self.text_display.setPlainText(text)
         self.show_window()
         logger.debug("Reader window shown with text")
-
-    def dismiss(self) -> None:
-        """Dismiss the reader window."""
-        logger.info("Dismissing reader window")
-        super().dismiss()
