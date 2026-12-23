@@ -8,11 +8,12 @@ from pathlib import Path
 from loguru import logger
 
 from ..services.config_service import ConfigService
+from .config import ensure_config_dir
 
 
 def get_log_path() -> Path:
     """Get the log directory path."""
-    return Path.home() / ".whisperbridge" / "logs"
+    return ensure_config_dir() / "logs"
 
 
 def setup_logging(config_service: ConfigService):
