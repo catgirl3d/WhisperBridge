@@ -40,7 +40,7 @@ class AppServices(QObject):
         self.notification_service.set_enabled(config_service.get_settings().show_notifications)
 
         self.hotkey_service = HotkeyService()
-        self.copy_translate_service = CopyTranslateService(hotkey_service=self.hotkey_service)
+        self.copy_translate_service = CopyTranslateService(self.hotkey_service)
         self.copy_translate_service.result_ready.connect(self.on_copy_translate_result)
         self.reload_hotkeys()
 
@@ -62,9 +62,7 @@ class AppServices(QObject):
         if self.hotkey_service:
             self.hotkey_service.stop()
 
-    @Slot(str, str, bool, object)
-    def on_copy_translate_result(
-        self, clipboard_text: str, translated_text: str, auto_copy: bool, error: Optional[APIError]
-    ):
+    @Slot(str, str, object)
+    def on_copy_translate_result(self, original_text: str, translated_text: str, error: Optional[APIError]):
         """Brings the result from the hotkey thread to the main one."""
-        self.ui_service.handle_copy_translate(clipboard_text, translated_text, auto_copy, error)
+        self.ui_service.handle_copy_translate(original_text, translated_text, error)

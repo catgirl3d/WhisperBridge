@@ -183,14 +183,12 @@ class UIService:
             get_notification_service().error(f"Processing error: {error.message}")
 
     @ui_action
-    def handle_copy_translate(
-        self, clipboard_text: str, translated_text: str, auto_copy: bool = False, error: Optional[APIError] = None
-    ):
-        """Show the copy-translate result, then copy the translation if asked to."""
-        self.show_overlay_window(clipboard_text, translated_text, "copy_translate", error)
+    def handle_copy_translate(self, original_text: str, translated_text: str, error: Optional[APIError] = None):
+        """Show the copy-translate result, then copy the translation if the settings ask for it."""
+        self.show_overlay_window(original_text, translated_text, "copy_translate", error)
 
         # pyperclip.copy("") would wipe the clipboard
-        if auto_copy and translated_text:
+        if translated_text and config_service.get_settings().auto_copy_translated:
             pyperclip.copy(translated_text)
             logger.info("Translated text copied to clipboard (auto_copy_translated enabled)")
 

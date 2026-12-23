@@ -1,348 +1,107 @@
-"""
-Copy-Translate Service
+"""Copy-translate: copies the text selected in any program and translates it. Windows only, like the hotkeys that start it."""
 
-This service encapsulates the logic for handling the copy-translate hotkey. It performs
-a simulated Ctrl+C copy to capture the selected text, polls the clipboard, detects language,
-translates if possible, and emits a result signal with the original text, translated text, and
-auto-copy flag. Preserves all original behavior, including notifications, logging,
-and error handling.
-"""
-
-from PySide6.QtCore import QObject, Signal
+import ctypes
+import time
 
 import pyperclip
+from loguru import logger
+from pynput.keyboard import Controller, Key, KeyCode
+from PySide6.QtCore import QObject, Signal
 
 from ..core.api_manager.errors import APIError, APIErrorType
-from ..services.config_service import config_service as _config_service
-from ..services.translation_service import get_translation_service
+from ..utils.keyboard_utils import KeyboardUtils
+from .config_service import config_service
+from .notification_service import get_notification_service
+from .translation_service import get_translation_service
+
+MODIFIER_KEYS = {0x10, 0x11, 0x12}  # Shift, Ctrl, Alt
+C_KEY = KeyCode.from_vk(0x43)  # a character would depend on the keyboard layout
+POLL_INTERVAL = 0.05
 
 
 class CopyTranslateService(QObject):
-    result_ready = Signal(str, str, bool, object)  # (clipboard_text, translated_text, auto_copy, APIError or None)
+    """Works in the hotkey thread; the signal brings the result to the main one."""
 
-    def __init__(
-        self,
-        config_service=None,
-        translation_service=None,
-        hotkey_service=None,
-        debug_logger=None,
-    ):
+    result_ready = Signal(str, str, object)  # original text, translated text, APIError or None
+
+    def __init__(self, hotkey_service):
         super().__init__()
-        self.config_service = config_service or _config_service  # Use global if not provided
-        self.translation_service = translation_service or get_translation_service()
-        self.hotkey_service = hotkey_service
-        self.debug_logger = debug_logger
-        self._notification_service = None
+        self._hotkey_service = hotkey_service
         self._running = False
 
-    @property
-    def notification_service(self):
-        """Lazy getter for notification service to avoid circular imports."""
-        if self._notification_service is None:
-            from ..services.notification_service import get_notification_service
-            self._notification_service = get_notification_service()
-        return self._notification_service
-
-    def run(self) -> None:
-        """Guarded entry point: ignore presses while a copy-translate cycle is in progress."""
-        from loguru import logger
-
-        log = self.debug_logger or logger
-
-        # Plain boolean without a lock: re-entry happens on human timescale,
-        # and CPython flag reads/writes are atomic under the GIL.
+    def run(self):
+        """Translate the selected text. Presses are ignored until the previous one is done."""
         if self._running:
-            log.info("Copy-translate already in progress; ignoring hotkey press")
+            logger.info("Copy-translate is still busy with the previous text")
             return
-
         self._running = True
         try:
-            self._execute()
+            text = self._copy_selected_text()
+            if text:
+                self._translate(text)
+            else:
+                get_notification_service().warning("Copy-translate: no text was copied")
+        except Exception as e:
+            logger.exception("Copy-translate failed")
+            get_notification_service().error(f"Copy-translate failed: {e}")
         finally:
             self._running = False
 
-    def _execute(self):
-        import time
+    def _copy_selected_text(self) -> str:
+        """Press Ctrl+C in the active program and return what it copied, "" if there was nothing to copy."""
+        get_copy_number = ctypes.windll.user32.GetClipboardSequenceNumber  # grows even if the same text is copied again
 
-        from loguru import logger
-
-        log = self.debug_logger or logger
-
-        log.info("Copy-translate hotkey pressed (simulated copy handler)")
-        # Performance timing points (perf_counter for high-resolution timing)
-        t_start = time.perf_counter()
-        t_after_sim = None
-        t_after_poll_success = None
-        t_after_translation = None
-
+        self._hotkey_service.set_paused(True)  # or the hotkeys would react to our own Ctrl+C
         try:
-            import platform
+            self._wait_until_keys_are_released()
+            number_before = get_copy_number()
+            self._press_ctrl_c()
+        finally:
+            self._hotkey_service.set_paused(False)
 
-            # Determine platform once for use in platform-specific logic
-            system = platform.system().lower()
-
-            # Fallback-only approach: simulate Ctrl+C and read clipboard
+        deadline = time.monotonic() + config_service.get_settings().clipboard_poll_timeout_ms / 1000
+        while time.monotonic() < deadline:
+            time.sleep(POLL_INTERVAL)
+            if get_copy_number() == number_before:
+                continue
             try:
-                from pynput.keyboard import Controller, Key, KeyCode
+                text = pyperclip.paste()
+            except pyperclip.PyperclipException:
+                continue  # the program is still writing
+            if text.strip():
+                return text
+        return ""
 
-                controller = Controller()
-            except ImportError:
-                log.error("pynput not available for copy-translate simulated copy")
-                self.notification_service.error("Copy-translate failed: pynput not installed", "WhisperBridge")
-                # Log final summary with zeros since we didn't proceed
-                t_end = time.perf_counter()
-                log.info(f"Copy-translate performance: clipboard=0ms, translation=0ms, total={(t_end - t_start) * 1000:.0f}ms")
-                return
+    @staticmethod
+    def _wait_until_keys_are_released():
+        """Held keys of the hotkey would turn Ctrl+C into another combination."""
+        keys = MODIFIER_KEYS | KeyboardUtils.get_vks_for_hotkey(config_service.get_settings().copy_translate_hotkey)
+        is_down = ctypes.windll.user32.GetAsyncKeyState
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and any(is_down(key) & 0x8000 for key in keys):
+            time.sleep(POLL_INTERVAL)
+        time.sleep(0.15)  # the active program has to notice the release too
 
-            # Read previous content BEFORE simulating copy. Clipboard access can
-            # transiently fail on Windows while another process owns the clipboard.
-            try:
-                prev_clip = pyperclip.paste() or ""
-            except Exception as e:
-                log.debug(f"Failed to read previous clipboard content; using empty value: {e}")
-                prev_clip = ""
-
-            # Increased pre-delay to allow user to release modifiers (prevent accidental physical modifiers)
-            pre_delay = 0.4  # seconds
-            time.sleep(pre_delay)
-
-            # Ensure hotkey service is paused for the entire duration of synchronization and simulation
-            if self.hotkey_service:
-                self.hotkey_service.set_paused(True)
-
-            # On Windows, wait for physical Ctrl and Alt to be released before proceeding
-            # This is critical to avoid mixing physical and virtual key states
-            if system == "windows":
-                try:
-                    import ctypes
-
-                    VK_CONTROL = 0x11
-                    VK_MENU = 0x12  # Alt
-                    VK_SHIFT = 0x10
-                    release_timeout = 2.0
-                    release_interval = 0.05
-                    
-                    def is_physically_down():
-                        try:
-                            # GetAsyncKeyState returns MSB set if key is currently down
-                            ctrl = ctypes.windll.user32.GetAsyncKeyState(VK_CONTROL) & 0x8000
-                            alt = ctypes.windll.user32.GetAsyncKeyState(VK_MENU) & 0x8000
-                            shift = ctypes.windll.user32.GetAsyncKeyState(VK_SHIFT) & 0x8000
-                            return bool(ctrl or alt or shift)
-                        except Exception:
-                            return False
-
-                    if is_physically_down():
-                        log.debug("Physical Ctrl/Alt/Shift detected down; waiting for user to release hotkey...")
-                        start_wait = time.time()
-                        while is_physically_down() and (time.time() - start_wait < release_timeout):
-                            time.sleep(release_interval)
-                        
-                        # Add a small buffer after physical release to let OS state settle
-                        log.debug("Physical keys released, stabilizing...")
-                        time.sleep(0.15)
-                except Exception as e_ctrl_wait:
-                    log.debug(f"Failed to detect/wait for physical key state: {e_ctrl_wait}")
-
-            try:
-                log.debug("Starting clean simulated Ctrl+C copy")
-                sim_start = time.perf_counter()
-                
-                # Slower, more deliberate simulation for OS reliability
-                log.debug("Simulated copy: press ctrl")
-                controller.press(Key.ctrl)
-                time.sleep(0.1) # Longer delay to ensure Ctrl is registered
-                
-                from ..utils.keyboard_utils import WIN_VK_MAP
-
-                c_vk = WIN_VK_MAP.get("c", 67)
-                c_key = KeyCode.from_vk(c_vk)
-
-                log.debug("Simulated copy: press c (VK)")
-                controller.press(c_key)
+    @staticmethod
+    def _press_ctrl_c():
+        """The pauses are for remote desktops, which lose keys that come too fast."""
+        keyboard = Controller()
+        with keyboard.pressed(Key.ctrl):
+            time.sleep(0.1)
+            with keyboard.pressed(C_KEY):
                 time.sleep(0.05)
-                
-                log.debug("Simulated copy: release c (VK)")
-                controller.release(c_key)
-                time.sleep(0.05)
-                
-                log.debug("Simulated copy: release ctrl")
-                controller.release(Key.ctrl)
-                
-                # Mark after-simulation timepoint
-                t_after_sim = time.perf_counter()
-                log.debug(f"Simulated copy sequence finished in {(t_after_sim - sim_start) * 1000:.2f}ms")
-            except Exception as e:
-                log.error(f"Fallback copy simulation failed: {e}")
-                self.notification_service.error(f"Copy-translate copy simulation failed: {e}", "WhisperBridge")
-                return
-            finally:
-                # Resume hotkey service after all key operations are done
-                if self.hotkey_service:
-                    self.hotkey_service.set_paused(False)
+            time.sleep(0.05)
 
-            # Short pause to allow OS to update clipboard
-            time.sleep(0.08)
+    def _translate(self, text: str):
+        logger.info(f"Copy-translate: {len(text)} characters copied")
+        service = get_translation_service()
+        if not service.is_available:
+            self.result_ready.emit(text, "", APIError(APIErrorType.UNKNOWN, "Translation service not configured"))
+            return
 
-            # Poll clipboard for changed content using exponential backoff and configurable timeout.
-            # Read timeout from config (milliseconds) and convert to seconds.
-            try:
-                timeout_ms = self.config_service.get_setting("clipboard_poll_timeout_ms")
-                timeout_ms = int(timeout_ms) if timeout_ms is not None else 2000
-            except Exception as e:
-                log.debug(f"Failed to read clipboard_poll_timeout_ms from config; using default 2000ms: {e}")
-                timeout_ms = 2000
-            timeout = float(timeout_ms) / 1000.0
-
-            # Exponential backoff parameters
-            start_delay = 0.05
-            max_delay = 0.2
-            backoff_factor = 2.0
-
-            log.debug(f"Starting clipboard polling with timeout={timeout:.3f}s (configured {timeout_ms}ms), start_delay={start_delay}s, max_delay={max_delay}s")
-
-            poll_start = time.perf_counter()
-            attempts = 0
-            delay = start_delay
-            new_clip = prev_clip
-            # Poll until timeout using exponential backoff
-            while True:
-                attempts += 1
-                elapsed = time.perf_counter() - poll_start
-                log.debug(f"Clipboard poll attempt #{attempts}: elapsed={elapsed:.3f}s, delay={delay:.3f}s")
-
-                try:
-                    new_clip = pyperclip.paste() or ""
-                except Exception as e:
-                    log.debug(f"Clipboard poll read failed; treating it as empty: {e}")
-                    new_clip = ""
-                if new_clip and new_clip != prev_clip:
-                    t_after_poll_success = time.perf_counter()
-                    duration = t_after_poll_success - poll_start
-                    log.info(f"Simulated copy succeeded after {attempts} attempts in {duration:.3f}s")
-                    prev_len = len(prev_clip)
-                    new_len = len(new_clip)
-                    prev_sample = prev_clip[:40] + ("…" if prev_len > 40 else "")
-                    new_sample = new_clip[:40] + ("…" if new_len > 40 else "")
-                    log.debug(
-                        "Clipboard content changed: prev_len={} new_len={} prev_sample={!r} new_sample={!r}",
-                        prev_len,
-                        new_len,
-                        prev_sample,
-                        new_sample,
-                    )
-                    break
-
-                # Check if we would exceed timeout with the next sleep
-                if (time.perf_counter() - poll_start + delay) >= timeout:
-                    log.debug(f"Would exceed timeout with next delay ({delay:.3f}s), stopping polling")
-                    break
-
-                # Sleep using the current backoff delay
-                time.sleep(delay)
-                # Increase delay for next attempt
-                delay = min(delay * backoff_factor, max_delay)
-
-            # If simulation did not change clipboard, abort — only translate when clipboard changed.
-            if not new_clip or new_clip == prev_clip:
-                t_after_poll_success = time.perf_counter()
-                total_elapsed = t_after_poll_success - t_start
-                log.info(f"No new clipboard text detected after polling; timeout reached (elapsed={total_elapsed:.3f}s, attempts={attempts})")
-                prev_len = len(prev_clip)
-                prev_sample = prev_clip[:40] + ("…" if prev_len > 40 else "")
-                log.debug(
-                    "Clipboard content unchanged; prev_len={} prev_sample={!r}",
-                    prev_len,
-                    prev_sample,
-                )
-                self.notification_service.warning("Copy-translate failed: no clipboard text detected", "WhisperBridge")
-                # Performance summary: clipboard time measured from simulation to poll end, translation 0
-                clipboard_ms = ((t_after_poll_success - (t_after_sim or t_start)) * 1000) if t_after_sim else 0
-                t_end = time.perf_counter()
-                total_ms = (t_end - t_start) * 1000
-                log.info(f"Copy-translate performance: clipboard={clipboard_ms:.0f}ms, translation=0ms, total={total_ms:.0f}ms")
-                return
-
-            # At this point new_clip contains the text to translate (from clipboard)
-            text_to_translate = new_clip
-            if not text_to_translate:
-                log.info("No text to translate (empty selection)")
-                self.notification_service.warning("Copy-translate: no text selected to translate", "WhisperBridge")
-                t_end = time.perf_counter()
-                log.info(f"Copy-translate performance: clipboard=0ms, translation=0ms, total={(t_end - t_start) * 1000:.0f}ms")
-                return
-
-            # Translate only when the currently configured provider is usable
-            if not self.translation_service.is_available:
-                log.info("Translation unavailable for the configured provider; showing original text only")
-                clipboard_ms = ((t_after_poll_success - (t_after_sim or t_start)) * 1000) if t_after_poll_success and t_after_sim else 0
-                t_end = time.perf_counter()
-                total_ms = (t_end - t_start) * 1000
-                log.info(f"Copy-translate performance: clipboard={clipboard_ms:.0f}ms, translation=0ms, total={total_ms:.0f}ms")
-                error = APIError(APIErrorType.UNKNOWN, "Translation service not configured")
-                self.result_ready.emit(text_to_translate, "", False, error)
-                return
-
-            # TranslationService owns detection and EN/RU auto-swap policy.
-            log.debug(f"Copy-translate: text length={len(text_to_translate)}")
-            settings = self.config_service.get_settings()
-            ui_source_language = settings.ui_source_language
-            ui_target_language = settings.ui_target_language
-            log.debug(
-                f"Copy-translate: passing UI source='{ui_source_language}', "
-                f"target='{ui_target_language}' to TranslationService"
-            )
-
-            # Show a brief translating notification
-            self.notification_service.info("Translating...", "WhisperBridge")
-
-            response = self.translation_service.translate_text(
-                text_to_translate,
-                ui_source_lang=ui_source_language,
-                ui_target_lang=ui_target_language,
-            )
-
-            # Mark translation completion time
-            t_after_translation = time.perf_counter()
-
-            translated_text = response.translated_text or ""
-            if not response.success:
-                log.warning(
-                    "Copy-translate translation failed: {}",
-                    response.error.message,
-                )
-
-            # Read auto_copy_translated setting live and set pending flag so main thread can copy AFTER overlay is shown
-            try:
-                auto_copy = bool(self.config_service.get_setting("auto_copy_translated"))
-                log.debug("Auto-copy setting resolved to {}", auto_copy)
-            except Exception as e:
-                log.debug(f"Failed to read auto_copy_translated setting: {e}")
-                auto_copy = False
-
-            # copy_text("") wipes the whole clipboard, so empty results must not auto-copy.
-            auto_copy = auto_copy and bool(translated_text)
-
-            # Performance summary: compute clipboard and translation durations and log once
-            clipboard_ms = ((t_after_poll_success - (t_after_sim or t_start)) * 1000) if (t_after_poll_success and t_after_sim) else 0
-            translation_ms = ((t_after_translation - t_after_poll_success) * 1000) if (t_after_translation and t_after_poll_success) else 0
-            t_end = time.perf_counter()
-            total_ms = (t_end - t_start) * 1000
-            log.info(f"Copy-translate performance: clipboard={clipboard_ms:.0f}ms, translation={translation_ms:.0f}ms, total={total_ms:.0f}ms")
-
-            # Emit signal to show overlay from main thread
-            self.result_ready.emit(text_to_translate, translated_text, auto_copy, response.error)
-            log.info("Copy-translate hotkey processed successfully (simulated copy path)")
-        except Exception as e:
-            log.exception(f"Error in copy-translate hotkey handler: {e}")
-            self.notification_service.error(f"Copy-translate error: {str(e)}", "WhisperBridge")
-            # Ensure we still log performance summary on unexpected errors
-            try:
-                t_end = time.perf_counter()
-                total_ms = (t_end - t_start) * 1000
-                # If we had poll or sim times, include them; else set to 0
-                clipboard_ms = ((t_after_poll_success - (t_after_sim or t_start)) * 1000) if (t_after_poll_success and t_after_sim) else 0
-                translation_ms = ((t_after_translation - t_after_poll_success) * 1000) if (t_after_translation and t_after_poll_success) else 0
-                log.info(f"Copy-translate performance: clipboard={clipboard_ms:.0f}ms, translation={translation_ms:.0f}ms, total={total_ms:.0f}ms")
-            except Exception:
-                pass
+        get_notification_service().info("Translating...")
+        settings = config_service.get_settings()
+        response = service.translate_text(
+            text, ui_source_lang=settings.ui_source_language, ui_target_lang=settings.ui_target_language
+        )
+        self.result_ready.emit(text, response.translated_text, response.error)

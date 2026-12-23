@@ -12,11 +12,12 @@ from pynput.keyboard import KeyCode
 
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.core.updater import Update
-from whisperbridge.services import app_services, hotkey_service, notification_service, ui_service
+from whisperbridge.services import app_services, copy_translate_service, hotkey_service, notification_service, ui_service
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.copy_translate_service import CopyTranslateService
 from whisperbridge.ui_qt import app as app_module
 from whisperbridge.ui_qt import tray
+from whisperbridge.utils.translation_utils import TranslationResponse
 
 CTRL, ALT, SHIFT = 17, 18, 16
 INFO = QSystemTrayIcon.MessageIcon.Information
@@ -97,11 +98,17 @@ def test_ocr_hotkey_starts_the_selection(start_app, qtbot, mocker):
     qtbot.waitUntil(lambda: start.called, timeout=2000)
 
 
-def test_copy_translate_hotkey_opens_a_window_with_the_result(start_app, qtbot, monkeypatch):
-    monkeypatch.setattr(
-        CopyTranslateService, "_execute", lambda self: self.result_ready.emit("hello", "привет", False, None)
-    )
-    app = start_app(copy_translate_hotkey="ctrl+shift+c")
+def fake_copy_translate(mocker, response):
+    """Selected text "hello" without sending any keys, answered by the translation service with the response."""
+    mocker.patch.object(CopyTranslateService, "_copy_selected_text", return_value="hello")
+    service = mocker.patch.object(copy_translate_service, "get_translation_service").return_value
+    service.is_available = True
+    service.translate_text.return_value = response
+
+
+def test_copy_translate_hotkey_opens_a_window_with_the_result(start_app, qtbot, mocker):
+    fake_copy_translate(mocker, TranslationResponse(success=True, translated_text="привет"))
+    app = start_app(copy_translate_hotkey="ctrl+shift+c", auto_copy_translated=False)  # or the real clipboard is written
 
     press(app, CTRL, SHIFT, ord("C"))
 
@@ -110,12 +117,10 @@ def test_copy_translate_hotkey_opens_a_window_with_the_result(start_app, qtbot, 
     assert (view.original_text.toPlainText(), view.translated_text.toPlainText()) == ("hello", "привет")
 
 
-def test_failed_copy_translate_is_named_in_the_window(start_app, qtbot, monkeypatch):
+def test_failed_copy_translate_is_named_in_the_window(start_app, qtbot, mocker):
     error = APIError(APIErrorType.TIMEOUT, "Request timed out.")
-    monkeypatch.setattr(
-        CopyTranslateService, "_execute", lambda self: self.result_ready.emit("hello", "", False, error)
-    )
-    app = start_app(copy_translate_hotkey="ctrl+shift+c", openai_api_key="sk-" + "a" * 48)
+    fake_copy_translate(mocker, TranslationResponse(success=False, translated_text="", error=error))
+    app = start_app(copy_translate_hotkey="ctrl+shift+c", openai_api_key="sk-" + "a" * 48, auto_copy_translated=False)
 
     press(app, CTRL, SHIFT, ord("C"))
 

@@ -49,8 +49,9 @@ def test_call_from_a_background_thread_is_blocked(ui, mocker, loguru_caplog):
 )
 def test_copy_translate_shows_the_result_and_copies_it_if_asked(ui, mocker, translated, auto_copy, copied):
     copy = mocker.patch.object(ui_service.pyperclip, "copy")
+    config_service.update_settings({"auto_copy_translated": auto_copy})
 
-    ui.handle_copy_translate("selected text", translated, auto_copy)
+    ui.handle_copy_translate("selected text", translated)
 
     view = ui.overlay_windows["copy_translate"].view
     assert (view.original_text.toPlainText(), view.translated_text.toPlainText()) == ("selected text", translated)
