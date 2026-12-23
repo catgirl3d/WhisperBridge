@@ -3,6 +3,7 @@
 The response of the translation service and cleanup of the model's answer.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -16,6 +17,17 @@ class TranslationResponse:
     success: bool
     translated_text: str = ""
     error: Optional[APIError] = None
+
+
+def _strip_quotes(text: str) -> str:
+    """Remove the quotes around the whole text. In `"Yes" or "no"` the first and the last one are not a pair, so they stay."""
+    for quote in "\"'":
+        if len(text) > 1 and text.startswith(quote) and text.endswith(quote):
+            inner = text[1:-1]
+            # Is the first quote closed inside and another one opened? An apostrophe inside a word is not a quote
+            closed_inside = re.match(rf"(?:[^{quote}]|(?<=\w){quote}(?=\w))*(?<=\S){quote}(?!\w)[^{quote}]*(?<!\w){quote}", inner)
+            return text if closed_inside else inner.strip()
+    return text
 
 
 def parse_gpt_response(response_text: str) -> str:
@@ -38,10 +50,4 @@ def parse_gpt_response(response_text: str) -> str:
             text = text[len(prefix):].strip()
             break
 
-    # Remove quotes if the entire response is quoted
-    if text.startswith('"') and text.endswith('"'):
-        text = text[1:-1].strip()
-    elif text.startswith("'") and text.endswith("'"):
-        text = text[1:-1].strip()
-
-    return text
+    return _strip_quotes(text)

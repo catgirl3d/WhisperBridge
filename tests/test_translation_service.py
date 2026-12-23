@@ -119,6 +119,20 @@ def test_deepl_gets_the_bare_text_and_the_languages(provider, text, source, targ
     ("Translation: x", "x"),
     ("Here's the translation: x", "x"),
     (None, ""),
+    ('"Yes" or "no"', '"Yes" or "no"'),
+    ("'Yes' or 'no'", "'Yes' or 'no'"),
+    ('"He said "hi" and left"', 'He said "hi" and left'),
+    ("'It's fine'", "It's fine"),
+    ('"It\'s fine"', "It's fine"),
+    ("'Don't' means 'do not'", "'Don't' means 'do not'"),
+    ('""', ""),
+    ('"', '"'),
+    ('say "hi"', 'say "hi"'),
+    ("'The dogs' bowl isn't empty'", "The dogs' bowl isn't empty"),
+    ('"two\nlines"', "two\nlines"),
+    ('"Да" или "нет"', '"Да" или "нет"'),
+    ('"She wrote "...", then left"', 'She wrote "...", then left'),
+    ('" x "', "x"),
 ])
 def test_model_answer_is_cleaned(provider, answer, expected):
     provider.answer = answer
