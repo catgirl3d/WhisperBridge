@@ -401,7 +401,7 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         except RuntimeError:  # already finished and deleted
             pass
         self._end_request()
-        self.view.set_status("Cancelled", "error")
+        self.view.set_status("Cancelled", "default")
 
     def _start_loading_animation(self, text: str):
         """Animate the translate button and the status until the request ends."""

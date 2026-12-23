@@ -293,7 +293,8 @@ class TestQtIntegration:
 
         assert overlay._translation_start_time is None
         assert overlay.view.translate_btn.isEnabled() is True
-        assert "cancel" in overlay.view.status_label.text().lower()
+        assert overlay.view.status_label.text() == "Cancelled"
+        assert overlay.view.status_label.property("status") == "default"  # the user asked for it, not an error
         assert overlay.view.translated_text.toPlainText() == ""
 
     @pytest.fixture
