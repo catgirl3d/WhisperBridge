@@ -215,13 +215,12 @@ class TestQtIntegration:
         qtbot.waitUntil(lambda: overlay.view.translated_text.toPlainText() == "old translation", timeout=2000)
 
     def test_cancel_at_the_moment_the_request_finishes(self, qtbot, overlay):
-        """The worker is deleted in its own thread before the window hears of the result."""
+        """The worker has finished, but the window has not heard of the result yet."""
         overlay._translation_start_time = time.time()
         overlay._worker = worker = overlay._setup_worker(ManualCompletionWorker)
         thread = worker.thread()
         QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
         assert thread.wait(1000)
-        assert not shiboken6.isValid(worker)
 
         overlay._on_translate_clicked()
         qtbot.wait(50)
@@ -439,6 +438,20 @@ class TestQtIntegration:
         assert overlay.view.status_label.text() == "Clipboard is busy"
 
     # --- Memory Leak Tests ---
+
+    def test_worker_is_deleted_in_the_main_thread(self, qtbot):
+        """Deleted in another thread it now and then froze the app: the main one could be creating a widget."""
+        from whisperbridge.ui_qt.app import QtApp
+
+        app = QtApp()
+        worker = UncancellableWorker()  # this reference stands for the ones a failed request leaves behind
+        deleted_in = []
+        worker.destroyed.connect(lambda: deleted_in.append(threading.get_ident()), Qt.ConnectionType.DirectConnection)
+
+        app.create_and_run_worker(worker, lambda: None)
+
+        qtbot.waitUntil(lambda: len(deleted_in) == 1 and not app._worker_threads, timeout=3000)
+        assert deleted_in == [threading.get_ident()]
 
     def test_no_worker_leak(self, qtbot, overlay):
         """Verify each manually completed worker is destroyed after cleanup."""

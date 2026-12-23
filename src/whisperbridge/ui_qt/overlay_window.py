@@ -385,11 +385,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
     def _cancel_active_request(self):
         """Give up the running request. Its thread ends by itself when the network call returns."""
-        try:
-            # Otherwise its late answer would be taken for the answer to the next request
-            self._worker.finished.disconnect(self._on_translation_finished)
-        except RuntimeError:  # already finished and deleted
-            pass
+        # Otherwise its late answer would be taken for the answer to the next request
+        self._worker.finished.disconnect(self._on_translation_finished)
         self._end_request()
         self.view.set_status("Cancelled", "default")
 

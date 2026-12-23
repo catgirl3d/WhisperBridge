@@ -5,6 +5,7 @@ Provides thread-safe workers for OCR/translation and settings saving operations.
 
 from typing import Optional
 
+import shiboken6
 from loguru import logger
 from PySide6.QtCore import QObject, QThread, Signal, Qt
 
@@ -21,10 +22,9 @@ from ..core.config import get_deepl_identifier
 
 
 def start_qt_worker(worker: QObject, on_finished=None):
-    """Start `worker` on a fresh QThread using the canonical Qt lifecycle.
+    """Run `worker` in a thread of its own. When it emits `finished`, the thread ends and both are deleted.
 
-    The thread quits and both objects schedule their own deletion when the
-    worker emits its `finished` signal. Returns (worker, thread).
+    Returns (worker, thread).
     """
     thread = QThread()
     worker.moveToThread(thread)
@@ -34,12 +34,14 @@ def start_qt_worker(worker: QObject, on_finished=None):
     # Stop from the worker thread itself so GUI event-loop load cannot delay
     # the stop; quit() is documented thread-safe.
     worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-    worker.finished.connect(worker.deleteLater)
 
     def _reap_thread():
         # finished is emitted just before the native thread exits; deleting
         # the QThread earlier is undefined behavior, so wait it out first.
         if thread.wait(2000):
+            # Neither deleteLater() nor the garbage collector: they may delete the worker in another thread, which
+            # freezes the app if this one is creating a widget at that moment
+            shiboken6.delete(worker)
             thread.deleteLater()
         else:
             logger.warning("Worker QThread did not fully exit; leaking it")
