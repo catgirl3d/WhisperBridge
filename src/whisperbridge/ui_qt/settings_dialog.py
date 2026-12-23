@@ -10,6 +10,8 @@ Key Principles:
 4. ObjectName Usage: Set objectName for all testable/stylable widgets
 5. Separation of Concerns: Python handles logic, QSS handles appearance
 """
+import sys
+from html import escape
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 from PySide6.QtWidgets import (
@@ -48,8 +50,9 @@ from ..core.config import (
 )
 from ..core.provider_catalog import get_supported_provider_values
 from loguru import logger
-from ..core.version import get_version
-from .workers import ApiTestWorker, ModelListWorker
+from ..core.updater import RELEASES_PAGE
+from ..core.version import __version__
+from .workers import ApiTestWorker, ModelListWorker, UpdateCheckWorker, UpdateDownloadWorker
 from ..utils.help_texts import HELP_TEXTS
 
 from .widget_factory import create_widget
@@ -203,6 +206,10 @@ SETTINGS_WIDGET_CONFIG = {
     },
     'versionLabel': {
         'object_name': 'versionLabel'
+    },
+    'updateButton': {
+        'object_name': 'updateButton',
+        'text': 'Check for updates'
     },
     'hotkeysHelpLabel': {
         'object_name': 'hotkeysHelpLabel',
@@ -700,15 +707,60 @@ class SettingsDialog(QDialog, SettingsObserver):
         self.show_notifications_check = self._create_widget("showNotificationsCheck", QCheckBox)
         ui_layout.addRow(self.show_notifications_check)
 
-        # Application version (read from package metadata / setuptools-scm)
         version_value = self._create_widget("versionLabel", QLabel)
-        version_value.setText(get_version())
-        ui_layout.addRow("Version:", version_value)
+        version_value.setText(__version__)
+        self.update_button = self._create_widget("updateButton", QPushButton)
+        self.update_button.clicked.connect(self._on_check_updates)
+        if not getattr(sys, "frozen", False):
+            self.update_button.hide()  # Only the packaged exe can update itself
+        version_row = QHBoxLayout()
+        version_row.addWidget(version_value)
+        version_row.addStretch()
+        version_row.addWidget(self.update_button)
+        ui_layout.addRow("Version:", version_row)
 
         layout.addWidget(ui_group)
         layout.addStretch()
 
         self.tab_widget.addTab(tab, "General")
+
+    def _set_update_button_busy(self, text: str):
+        self.update_button.setEnabled(False)
+        self.update_button.setText(text)
+
+    def _reset_update_button(self):
+        self.update_button.setEnabled(True)
+        self.update_button.setText("Check for updates")
+
+    def _show_update_error(self, error_message: str):
+        QMessageBox.warning(
+            self,
+            "Update Failed",
+            f'{escape(error_message)}<br><br>You can <a href="{RELEASES_PAGE}">download the new version manually</a>.',
+        )
+
+    def _on_check_updates(self):
+        self._set_update_button_busy("Checking...")
+        self.app.create_and_run_worker(UpdateCheckWorker(), self._on_update_checked)
+
+    def _on_update_checked(self, update, error_message: str):
+        self._reset_update_button()
+        if error_message:
+            self._show_update_error(error_message)
+        elif update is None:
+            QMessageBox.information(self, "Updates", "You have the latest version.")
+        elif QMessageBox.question(
+            self, "Update Available", f"Version {update.version} is available. Download it and restart WhisperBridge?"
+        ) == QMessageBox.StandardButton.Yes:
+            self._set_update_button_busy("Downloading...")
+            self.app.create_and_run_worker(UpdateDownloadWorker(update), self._on_update_downloaded)
+
+    def _on_update_downloaded(self, success: bool, error_message: str):
+        if success:
+            self.app.restart_for_update()
+            return
+        self._reset_update_button()
+        self._show_update_error(error_message)
 
     def _create_stylist_tab(self):
         """Create Text Stylist presets management tab."""

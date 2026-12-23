@@ -10,7 +10,8 @@ from PySide6.QtGui import QIcon
 from typing import Optional, Protocol, cast
 
 from loguru import logger
-from ..core.version import get_version
+from ..core.updater import RESTART_EXIT_CODE
+from ..core.version import __version__
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
@@ -22,7 +23,7 @@ from ..services.app_services import AppServices
 from ..services.ui_service import UIService
 from ..services.notification_service import NotificationService
 from ..services.copy_translate_service import CopyTranslateService
-from .workers import start_qt_worker
+from .workers import UpdateCheckWorker, start_qt_worker
 
 
 class RunnableWorker(Protocol):
@@ -56,8 +57,7 @@ class QtApp(QObject, SettingsObserver):
 
         # Configure application
         self.qt_app.setApplicationName("WhisperBridge")
-        # Defer version setting to initialize() to avoid import delays
-        # self.qt_app.setApplicationVersion(get_version())
+        self.qt_app.setApplicationVersion(__version__)
         self.qt_app.setOrganizationName("WhisperBridge")
         logger.debug(f"QtApp.__init__: Basic app config done in {time.time() - start_time:.3f}s")
 
@@ -128,10 +128,6 @@ class QtApp(QObject, SettingsObserver):
             init_start = time.time()
             logger.info("Initializing Qt-based WhisperBridge application...")
 
-            # Set application version (deferred from __init__ to avoid import delays)
-            self.qt_app.setApplicationVersion(get_version())
-            logger.debug(f"initialize: Version set in {time.time() - init_start:.3f}s")
-
             # Ensure settings are loaded before getting theme
             _ = config_service.get_settings()
             logger.debug(f"initialize: Settings loaded in {time.time() - init_start:.3f}s")
@@ -156,6 +152,10 @@ class QtApp(QObject, SettingsObserver):
                 self.theme_service.theme_changed.connect(self._on_theme_changed)
             except Exception as e:
                 logger.debug(f"Failed to connect theme_changed signal: {e}")
+
+            # Only the packaged exe can update itself
+            if getattr(sys, "frozen", False):
+                self.create_and_run_worker(UpdateCheckWorker(), self._on_startup_update_check)
 
             self.is_running = True
             logger.info(f"Qt-based WhisperBridge application initialized successfully in {time.time() - init_start:.3f}s")
@@ -288,6 +288,17 @@ class QtApp(QObject, SettingsObserver):
         )
         logger.info(f"Started worker {started_worker.__class__.__name__} in a new thread.")
         return thread, started_worker
+
+    @Slot(object, str)
+    def _on_startup_update_check(self, update, error_message: str):
+        """Tell the user about a new version; a failed check stays silent (the worker logs it)."""
+        if update and self.notifier:
+            self.notifier.info(f"Version {update.version} is available. Update it in Settings > General.")
+
+    def restart_for_update(self):
+        """Quit so that main() can swap in the downloaded exe and start it."""
+        logger.info("Restarting to install the update")
+        self.qt_app.exit(RESTART_EXIT_CODE)
 
     def toggle_overlay(self):
         """Toggle overlay visibility — delegate to UIService."""

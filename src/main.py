@@ -41,6 +41,7 @@ def log_crash(error: Exception):
 
 
 try:
+    from whisperbridge.core import updater
     from whisperbridge.core.logger import logger, setup_logging
     from whisperbridge.services.config_service import config_service
     # Disable tooltip fade animation for instant display
@@ -66,18 +67,21 @@ except Exception as e:
 
 def main():
     """Console script entry point wrapper for setuptools."""
+    exit_code = 0
     try:
         # Setup logging
         setup_logging(config_service)
 
         logger.info("Starting WhisperBridge application...")
+        if getattr(sys, 'frozen', False):
+            updater.remove_leftovers()
 
         # Import Qt app after logging is set up to avoid delays in module imports
         from whisperbridge.ui_qt.app import init_qt_app
 
         # Create and run application using Qt initializer directly
         app = init_qt_app()
-        app.run()
+        exit_code = app.run()
 
     except KeyboardInterrupt:
         logger.info("Application interrupted by user")
@@ -87,6 +91,9 @@ def main():
         sys.exit(1)
     finally:
         logger.info("WhisperBridge application stopped")
+
+    if exit_code == updater.RESTART_EXIT_CODE:
+        updater.swap_and_restart()
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtWidgets import QDialog, QMessageBox
 
 from whisperbridge.core.config import Settings
+from whisperbridge.core.updater import RELEASES_PAGE, Update
 from whisperbridge.services.config_service import ConfigService, config_service
 from whisperbridge.services.ui_service import UIService
 from whisperbridge.ui_qt.overlay_window import OverlayWindow
@@ -325,3 +326,38 @@ def test_deleting_api_key_reinitializes_once_across_service_and_dialog(dialog, m
     dialog._on_delete_api_key()
 
     actual_manager.reinitialize.assert_called_once_with()
+
+
+def test_accepted_update_is_downloaded_and_restarts_app(dialog, mocker):
+    update = Update("9.9.9", "https://example.test/WhisperBridge.exe", "sha256:0")
+    mocker.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes)
+
+    dialog._on_update_checked(update, "")
+
+    worker, on_finished = dialog.app.create_and_run_worker.call_args.args
+    assert worker.update == update
+    assert not dialog.update_button.isEnabled()
+
+    on_finished(True, "")
+    dialog.app.restart_for_update.assert_called_once_with()
+
+
+def test_declined_update_is_not_downloaded(dialog, mocker):
+    mocker.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No)
+
+    dialog._on_update_checked(Update("9.9.9", "https://example.test/WhisperBridge.exe", "sha256:0"), "")
+
+    dialog.app.create_and_run_worker.assert_not_called()
+    assert dialog.update_button.isEnabled()
+
+
+def test_failed_update_download_offers_manual_link_without_restart(dialog, mocker):
+    warning = mocker.patch.object(QMessageBox, "warning")
+
+    dialog._on_update_downloaded(False, "Permission denied: <exe>")
+
+    dialog.app.restart_for_update.assert_not_called()
+    assert dialog.update_button.isEnabled()
+    text = warning.call_args.args[2]
+    assert "&lt;exe&gt;" in text
+    assert RELEASES_PAGE in text

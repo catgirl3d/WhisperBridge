@@ -8,6 +8,7 @@ from typing import Optional
 from loguru import logger
 from PySide6.QtCore import QObject, QThread, Signal, Qt
 
+from ..core import updater
 from ..core.api_manager import get_api_manager
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import config_service
@@ -246,6 +247,35 @@ class BaseWorker(QObject):
     def request_cancel(self):
         """Request cancellation of the worker."""
         self._cancel_requested = True
+
+
+class UpdateCheckWorker(QObject):
+    """Worker for looking up a newer release on GitHub."""
+
+    finished = Signal(object, str)  # updater.Update or None, error_message
+
+    def run(self):
+        try:
+            self.finished.emit(updater.find_update(), "")
+        except Exception as e:
+            logger.warning(f"Update check failed: {e}")
+            self.finished.emit(None, str(e) or type(e).__name__)
+
+
+class UpdateDownloadWorker(BaseWorker):
+    """Worker for downloading a new version of the exe."""
+
+    def __init__(self, update: updater.Update):
+        super().__init__()
+        self.update = update
+
+    def run(self):
+        try:
+            updater.download(self.update, cancelled=lambda: self._cancel_requested)
+            self.finished.emit(True, "")
+        except Exception as e:
+            logger.error(f"Update download failed: {e}")
+            self.finished.emit(False, str(e) or type(e).__name__)
 
 
 def _run_translation_service_request(worker: BaseWorker, call, default_error: str):
