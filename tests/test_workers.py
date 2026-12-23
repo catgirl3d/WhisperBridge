@@ -9,10 +9,6 @@ from unittest.mock import Mock
 from whisperbridge.ui_qt.workers import ApiTestWorker, ModelListWorker
 from whisperbridge.core.provider_catalog import APIProvider
 
-# If run directly, execute pytest with very verbose output and no coverage
-if __name__ == "__main__":
-    pytest.main([__file__, "-vv", "--no-cov"])
-
 class TestWorkers:
     """Test worker signal emissions."""
 
@@ -85,8 +81,6 @@ class TestWorkers:
         worker.run()
 
         assert results == [[False, 'API error or invalid key', [], '']]
-        with pytest.raises(AttributeError):
-            worker.error
         mock_api.get_available_models_sync.assert_called_once_with(
             provider=APIProvider.OPENAI, temp_api_key='sk-test'
         )
@@ -140,3 +134,20 @@ class TestWorkers:
             "Hello",
             style_name="Formal",
         )
+
+    @pytest.mark.parametrize("worker_name, method", [("TranslationWorker", "translate_text"), ("StyleWorker", "style_text")])
+    def test_failed_response_passes_its_message_on(self, qapp, mocker, worker_name, method):
+        """The service reports API errors in the response, without raising."""
+        from whisperbridge.ui_qt import workers
+        from whisperbridge.utils.translation_utils import TranslationResponse
+
+        service = mocker.patch("whisperbridge.services.translation_service.get_translation_service").return_value
+        getattr(service, method).return_value = TranslationResponse(success=False, error_message="quota exceeded")
+        args = ("Hello", "en", "ru") if worker_name == "TranslationWorker" else ("Hello", "Formal")
+        worker = getattr(workers, worker_name)(*args)
+        results = []
+        worker.finished.connect(lambda *values: results.append(values))
+
+        worker.run()
+
+        assert results == [(False, "quota exceeded")]

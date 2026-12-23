@@ -1,6 +1,7 @@
 """Tests for multi-monitor geometry behavior in selection overlay."""
 
-from PySide6.QtCore import QPoint, QRect
+import pytest
+from PySide6.QtCore import QPoint, QRect, Qt
 
 from whisperbridge.ui_qt.selection_overlay import SelectionOverlayQt
 
@@ -135,6 +136,46 @@ def test_selection_overlay_start_uses_frozen_rect_geometry(qapp):
 
     assert overlay.virtual_geometry == QRect(-1920, 0, 3840, 1080)
     assert overlay.geometry() == QRect(-1920, 0, 3840, 1080)
+
+
+class _DesktopRect:
+    x, y, width, height = 100, 50, 400, 300
+
+
+def _started_overlay(qtbot):
+    overlay = SelectionOverlayQt()
+    qtbot.addWidget(overlay)
+    events = []
+    overlay.selectionCompleted.connect(events.append)
+    overlay.selectionCanceled.connect(lambda: events.append("canceled"))
+    overlay.start(frozen_rect=_DesktopRect())
+    return overlay, events
+
+
+def test_dragged_area_is_reported_in_desktop_coordinates(qtbot):
+    """Dragged from the bottom right corner to the top left one, on a desktop that does not start at zero."""
+    overlay, events = _started_overlay(qtbot)
+
+    qtbot.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(60, 90))
+    qtbot.mouseMove(overlay, QPoint(30, 40))
+    qtbot.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(10, 20))
+
+    expected = QRect(QPoint(60, 90), QPoint(10, 20)).normalized().translated(100, 50)
+    assert events == [expected]
+    assert not overlay.isVisible()
+
+
+@pytest.mark.parametrize("cancel", ["escape", "right button"])
+def test_selection_can_be_canceled(qtbot, cancel):
+    overlay, events = _started_overlay(qtbot)
+
+    if cancel == "escape":
+        qtbot.keyClick(overlay, Qt.Key.Key_Escape)
+    else:
+        qtbot.mousePress(overlay, Qt.MouseButton.RightButton, pos=QPoint(5, 5))
+
+    assert events == ["canceled"]
+    assert not overlay.isVisible()
 
 
 def test_selection_overlay_dismiss_clears_transient_state(qapp):
