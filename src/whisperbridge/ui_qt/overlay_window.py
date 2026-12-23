@@ -311,32 +311,9 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
     # --- Requests -----------------------------------------------------------------
 
     def _setup_worker(self, worker_class, *args):
-        """Run a request in a background thread that is stopped if the request never ends."""
+        """Run a request in a background thread. The app stops the thread on exit."""
         worker = worker_class(*args)
-        # The app stops the thread on exit
-        thread, _ = self._ui_service.app.create_and_run_worker(worker, self._on_translation_finished)
-
-        # Watchdog: if the worker never finishes (e.g. a hung network call),
-        # stop its thread after twice the API timeout.
-        watchdog_timeout = max(config_service.get_setting("api_timeout") * 2, 60)
-
-        watchdog = QTimer(self)
-        watchdog.setSingleShot(True)
-
-        def _stop_thread_after_watchdog_timeout():
-            try:
-                if not thread.isRunning():
-                    return
-            except RuntimeError:
-                return
-            logger.error(f"Watchdog timeout: stopping worker thread after {watchdog_timeout}s")
-            thread.quit()
-            if not thread.wait(2000):
-                logger.error("Worker thread did not stop after watchdog quit; abandoning it")
-
-        watchdog.timeout.connect(_stop_thread_after_watchdog_timeout)
-        thread.finished.connect(watchdog.deleteLater, Qt.ConnectionType.QueuedConnection)
-        watchdog.start(watchdog_timeout * 1000)
+        self._ui_service.app.create_and_run_worker(worker, self._on_translation_finished)
         return worker
 
     def _on_translate_clicked(self):

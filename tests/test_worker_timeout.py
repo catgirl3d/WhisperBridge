@@ -1,8 +1,4 @@
-"""
-Unit tests for worker lifecycle, cancellation, and watchdog functionality.
-Includes integration tests for Watchdog timer and Qt signals using pytest-qt.
-Run with: python -m pytest tests/test_worker_timeout.py -v
-"""
+"""Background workers: their threads, cancellation and results, alone and in the translator window."""
 
 import threading
 import time
@@ -12,7 +8,7 @@ import pytest
 from unittest.mock import Mock
 
 import shiboken6
-from PySide6.QtCore import QMetaObject, QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtTest import QSignalSpy
 
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
@@ -33,21 +29,12 @@ from whisperbridge.ui_qt.workers import (
 class ManualCompletionWorker(BaseWorker):
     """Test-only worker for setup and cleanup without translation execution."""
 
-    def __init__(self, result="result", error_message="Some error"):
-        super().__init__()
-        self.result = result
-        self.error_message = error_message
-
     def run(self):
         pass
 
     @Slot()
     def complete_success(self):
-        self.finished.emit(True, self.result)
-
-    @Slot()
-    def complete_error(self):
-        self.finished.emit(False, APIError(APIErrorType.UNKNOWN, self.error_message))
+        self.finished.emit(True, "result")
 
 
 class UncancellableWorker(QObject):
@@ -221,28 +208,6 @@ class TestQtIntegration:
 
         assert steps == ["hotkeys", "windows", "api"]
 
-    def test_watchdog_cleanup_on_success(self, qtbot, overlay):
-        """Verify watchdog cleanup after a manual successful completion."""
-        timers_before = len(overlay.findChildren(QTimer))
-        worker = overlay._setup_worker(ManualCompletionWorker, "Translated text")
-        thread = worker.thread()
-        
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-        
-        qtbot.waitUntil(lambda: len(overlay.findChildren(QTimer)) == timers_before, timeout=1000)
-
-    def test_watchdog_cleanup_on_error(self, qtbot, overlay):
-        """Verify watchdog cleanup after a manual worker error."""
-        timers_before = len(overlay.findChildren(QTimer))
-        worker = overlay._setup_worker(ManualCompletionWorker, "result", "Some error")
-        thread = worker.thread()
-        
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_error", Qt.QueuedConnection)
-
-        qtbot.waitUntil(lambda: len(overlay.findChildren(QTimer)) == timers_before, timeout=1000)
-
     def test_second_click_cancels_active_request(self, qtbot, overlay, mocker):
         """Second click should cancel the active request and restore button state."""
         mocker.patch.object(overlay, "_is_api_ready", return_value=(True, ""))
@@ -360,39 +325,6 @@ class TestQtIntegration:
         ready_overlay._on_translation_finished(True, "  ")
 
         assert ready_overlay.view.status_label.text() == "Model returned empty response"
-
-    @pytest.mark.parametrize("api_timeout,expected_watchdog", [
-        (10, 60),   # api_timeout=10 -> watchdog=max(20,60)=60
-        (30, 60),   # api_timeout=30 -> watchdog=max(60,60)=60
-        (60, 120),  # api_timeout=60 -> watchdog=max(120,60)=120
-    ])
-    def test_watchdog_waits_twice_the_api_timeout(self, qtbot, overlay, mocker, api_timeout, expected_watchdog):
-        config_service.update_settings({"api_timeout": api_timeout})
-        
-        # Patch QTimer.start to capture the timeout value
-        mock_start = mocker.patch('whisperbridge.ui_qt.overlay_window.QTimer.start')
-        worker = overlay._setup_worker(ManualCompletionWorker)
-        thread = worker.thread()
-        
-        # Verify QTimer.start was called with expected timeout (in ms)
-        assert mock_start.called
-        actual_timeout_ms = mock_start.call_args[0][0]
-        expected_timeout_ms = expected_watchdog * 1000
-        assert actual_timeout_ms == expected_timeout_ms, \
-            f"api_timeout={api_timeout}, expected watchdog={expected_watchdog}s, got {actual_timeout_ms/1000}s"
-        
-        # Cleanup
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-
-    def test_watchdog_stops_the_thread_of_a_request_that_never_ends(self, qtbot, overlay):
-        timers_before = set(overlay.findChildren(QTimer))
-        worker = overlay._setup_worker(ManualCompletionWorker)
-        thread = worker.thread()
-        (watchdog,) = set(overlay.findChildren(QTimer)) - timers_before
-
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            watchdog.timeout.emit()
 
     def test_known_error_status_from_finished_signal(self, overlay, mock_qmessagebox):
         """Known API errors should keep their status from the sole finished signal."""
