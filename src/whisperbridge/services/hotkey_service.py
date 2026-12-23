@@ -195,7 +195,6 @@ class HotkeyService:
         """Track a raw key press and trigger matching callbacks once."""
         vk = self._get_vk_from_key(key)
         if vk is None:
-            logger.trace(f"HotkeyService: Ignored press of unknown key: {key}")
             return
 
         with self._lock:
@@ -203,7 +202,6 @@ class HotkeyService:
                 return
 
             self._current_vks.add(vk)
-            logger.trace(f"HotkeyService: [PRESS] VK={vk} | Active VKS: {self._current_vks}")
 
             for vks, combination, callback in self._vk_hotkeys:
                 if vks.issubset(self._current_vks) and combination not in self._triggered_combinations:
@@ -235,7 +233,6 @@ class HotkeyService:
 
         with self._lock:
             self._current_vks.discard(vk)
-            logger.trace(f"HotkeyService: [RELEASE] VK={vk} | Remaining VKS: {self._current_vks}")
 
             for vks, combination, _ in self._vk_hotkeys:
                 if not vks.issubset(self._current_vks):

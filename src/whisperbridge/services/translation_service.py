@@ -112,7 +112,7 @@ class TranslationService:
     ) -> TranslationResponse:
         """Translate text synchronously using API."""
 
-        logger.info(f"Starting translation for text: '{text[:30]}...'")
+        logger.info(f"Translating {len(text)} characters")
         source_lang = ui_source_lang
         target_lang = ui_target_lang
 
@@ -133,14 +133,7 @@ class TranslationService:
                 model=intended_model,
             )
 
-            response = self._call_gpt_api(request)
-
-            # Validate response
-            if not response.success:
-                logger.error(f"Invalid translation response format: {response}")
-                raise ValueError("Invalid translation response format")
-
-            return response
+            return self._call_gpt_api(request)
 
         except Exception as e:
             logger.error(f"Translation failed: {e}")
@@ -157,7 +150,7 @@ class TranslationService:
         style_name: str,
     ) -> TranslationResponse:
         """Rewrite text in a selected style using the same API pipeline as translation."""
-        logger.info(f"Starting style rewrite for text: '{text[:30]}...' with style '{style_name}'")
+        logger.info(f"Rewriting {len(text)} characters in style '{style_name}'")
 
         try:
             # Get the active model once

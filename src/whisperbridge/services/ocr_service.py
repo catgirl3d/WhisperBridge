@@ -101,11 +101,8 @@ class OCRService:
             api_manager = get_api_manager()
             response, _ = api_manager.make_vision_request(messages, model_hint)
 
-            logger.debug(f"LLM vision API response: {response}")
-
             # Extract text from unified response format using safe helper
             extracted_text = api_manager.extract_text_from_response(response)
-            logger.debug(f"Extracted text: '{extracted_text}' (length: {len(extracted_text)})")
 
             extracted_text = extracted_text.strip()
             processing_time = perf_counter() - start_time

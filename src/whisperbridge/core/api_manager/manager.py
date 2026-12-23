@@ -203,16 +203,13 @@ class APIManager:
             raise ValueError(f"Provider {provider.value} not configured. Please set up your API key in settings.")
 
         try:
-            logger.debug(f"Making API request to provider '{provider.value}' with args: {kwargs}")
             if not self._diag_logged:
                 log_network_diagnostics()
                 self._diag_logged = True
             start_time = time.time()
             response = client.chat.completions.create(**kwargs)
             request_time = time.time() - start_time
-            logger.debug(f"Raw API response: {response}")
-
-            logger.debug(f"API request completed in {request_time:.2f}s")
+            logger.debug(f"{provider.value} answered in {request_time:.2f}s, model={kwargs.get('model')}")
             return response
 
         except Exception as e:
@@ -258,7 +255,6 @@ class APIManager:
             api_params.update(
                 {key: value for key, value in api_kwargs.items() if value is not None}
             )
-            logger.debug(f"Final API parameters for {selected_provider.value}: {api_params}")
             response = self.make_request_sync(selected_provider, **api_params)
             return response, final_model
 
@@ -271,8 +267,6 @@ class APIManager:
             reasoning_effort = self.config_service.get_setting("openai_reasoning_effort") or "not_set"
             if reasoning_effort != "not_set":
                 api_params["reasoning_effort"] = reasoning_effort
-
-        logger.debug(f"Final API parameters for {selected_provider.value}: {api_params}")
 
         # 4. Make the API call
         response = self.make_request_sync(selected_provider, **api_params)
@@ -324,8 +318,6 @@ class APIManager:
         if not has_image:
             raise ValueError("Vision request requires an image part")
 
-        logger.debug(f"Vision request: provider={selected_provider.value}, model={final_model}")
-
         # 4. Build LLM params
         api_params = self._build_llm_params(final_model, messages)
 
@@ -341,7 +333,6 @@ class APIManager:
         Safely extracts text content from API response objects.
 
         Handles both object-based responses (OpenAI-like) and dict-based responses.
-        Logs response structure on first extraction failure for debugging.
 
         Args:
             response: API response object (OpenAI-like structure or dict)
@@ -373,17 +364,7 @@ class APIManager:
         except (AttributeError, IndexError, TypeError):
             pass
 
-        # Log response structure for debugging on first failure
-        if not hasattr(self, '_logged_response_structure'):
-            logger.warning(f"Failed to extract text from response. Response type: {type(response)}")
-            try:
-                logger.debug(f"Response structure: {response}")
-                if hasattr(response, '__dict__'):
-                    logger.debug(f"Response attributes: {dir(response)}")
-            except Exception as e:
-                logger.debug(f"Could not log response structure: {e}")
-            self._logged_response_structure = True
-
+        logger.warning(f"Failed to extract text from response. Response type: {type(response)}")
         return ""
 
     @requires_initialization
