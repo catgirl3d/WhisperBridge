@@ -9,10 +9,13 @@ This module tests provider management functionality including:
 - Simultaneous provider initialization
 """
 
+import httpx
+import openai
 import pytest
 
 from whisperbridge.core.api_manager.providers import ProviderRegistry
 from whisperbridge.core.provider_catalog import APIProvider
+from whisperbridge.services.config_service import config_service
 
 
 class TestProviderInitialization:
@@ -253,3 +256,41 @@ class TestSimultaneousInitialization:
         assert registry.is_provider_available(APIProvider.GOOGLE) is True
         assert registry.is_provider_available(APIProvider.DEEPL) is True
         assert registry.has_any_clients() is True
+
+
+KEYS = {
+    APIProvider.OPENAI: "sk-" + "a" * 48,
+    APIProvider.GOOGLE: "AIza" + "a" * 35,
+    APIProvider.DEEPL: "12345678-1234-1234-1234-123456789012:fx",
+}
+
+
+@pytest.mark.parametrize("provider", APIProvider)
+def test_client_uses_the_key_and_the_timeout_from_the_settings(mocker, provider):
+    """The clients are real; only the HTTP transport is fake."""
+    config_service.update_settings({f"{provider.value}_api_key": KEYS[provider], "api_timeout": 17})
+    send = mocker.patch.object(httpx.HTTPTransport, "handle_request", autospec=True, side_effect=httpx.ConnectTimeout("stop"))
+    registry = ProviderRegistry(config_service)
+    registry.initialize_all()
+
+    with pytest.raises((openai.APITimeoutError, httpx.ConnectTimeout)):
+        registry.get_client(provider).chat.completions.create(model="m", messages=[{"role": "user", "content": "hi"}])
+
+    [call] = send.call_args_list
+    request = call.args[1]
+    assert any(KEYS[provider] in value for value in request.headers.values())
+    assert request.extensions["timeout"]["read"] == 17
+
+
+def test_client_that_cannot_be_created_does_not_stop_the_others(mocker):
+    config_service.update_settings({
+        "openai_api_key": KEYS[APIProvider.OPENAI],
+        "deepl_api_key": KEYS[APIProvider.DEEPL],
+    })
+    mocker.patch("whisperbridge.core.api_manager.providers.openai.OpenAI", side_effect=RuntimeError("no certificates"))
+    registry = ProviderRegistry(config_service)
+
+    registry.initialize_all()
+
+    assert not registry.is_provider_available(APIProvider.OPENAI)
+    assert registry.is_provider_available(APIProvider.DEEPL)

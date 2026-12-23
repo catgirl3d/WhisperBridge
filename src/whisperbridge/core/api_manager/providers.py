@@ -1,137 +1,55 @@
-"""
-Provider management for the API Manager package.
-
-This module provides:
-- ProviderRegistry class for managing API provider clients
-
-The supported provider catalog lives in core.provider_catalog.APIProvider.
-"""
+"""Clients of the API providers."""
 
 from typing import Any, Dict, Optional
 
 import openai
 from loguru import logger
 
-from ..config import validate_api_key_format
 from ...providers.deepl_adapter import DeepLClientAdapter
 from ...providers.google_chat_adapter import GoogleChatClientAdapter
+from ..config import validate_api_key_format
 from ..provider_catalog import APIProvider
 
 
-class ProviderRegistry:
-    """
-    Registry for managing API provider clients.
+def create_client(provider: APIProvider, api_key: str, timeout: int, deepl_plan: str = "free") -> Any:
+    """Create a client that sends every request once. The retries are up to make_request_sync."""
+    if provider == APIProvider.OPENAI:
+        return openai.OpenAI(api_key=api_key, timeout=timeout, max_retries=0)
+    if provider == APIProvider.GOOGLE:
+        return GoogleChatClientAdapter(api_key=api_key, timeout=timeout)
+    return DeepLClientAdapter(api_key=api_key, timeout=timeout, plan=deepl_plan)
 
-    This class handles initialization and management of API provider
-    clients with graceful degradation for missing credentials.
-    """
+
+class ProviderRegistry:
+    """Clients of the providers that have an API key in the settings."""
 
     def __init__(self, config_service):
-        """
-        Initialize the ProviderRegistry.
-
-        Args:
-            config_service: The application's configuration service.
-        """
         self._clients: Dict[APIProvider, Any] = {}
         self._config = config_service
 
     def initialize_all(self) -> None:
-        """
-        Initialize all available API providers.
+        """Create the clients of all providers, so that switching between them needs no restart."""
+        for provider in APIProvider:
+            self._initialize(provider)
 
-        This method attempts to initialize OpenAI, Google and DeepL providers
-        to ensure seamless switching between them in the UI without needing
-        to restart or re-save settings.
-        """
-        logger.debug("Initializing all available API providers.")
-
-        # Always try to initialize all providers
-        self._init_openai_provider()
-        self._init_google_provider()
-        self._init_deepl_provider()
-
-        selected_provider = (self._config.get_setting("api_provider") or "").strip().lower()
-        if not selected_provider:
-            logger.warning("No default API provider is selected in settings.")
-
-    def _initialize_provider(
-        self,
-        provider: APIProvider,
-        config_key_name: str,
-        key_prefix: str,
-        client_factory,
-        provider_name: str,
-    ) -> None:
-        """
-        Generic method to initialize an API provider.
-
-        Args:
-            provider: The APIProvider enum member.
-            config_key_name: The key for the API key in config_service.
-            key_prefix: The expected prefix for the API key for validation.
-            client_factory: A function that takes an api_key and timeout and returns a client.
-            provider_name: The user-friendly name of the provider for logging.
-        """
-        api_key = self._config.get_setting(config_key_name)
+    def _initialize(self, provider: APIProvider) -> None:
+        api_key = self._config.get_setting(f"{provider.value}_api_key")
         if not api_key:
-            logger.warning(
-                f"{provider_name} API key not configured. Translation features will be disabled."
-            )
-            logger.info(
-                f"To enable translation with {provider_name}, set your API key in the settings."
-            )
+            logger.info(f"{provider.label} API key is not set")
             return
-
         if not validate_api_key_format(api_key, provider.value):
-            logger.error(f"Invalid {provider_name} API key format.")
-            logger.info(
-                f"Please check your {provider_name} API key format (should start with '{key_prefix}')"
-            )
+            logger.error(f"Invalid {provider.label} API key format")
             return
-
         try:
-            timeout = self._config.get_setting("api_timeout")
-            client = client_factory(api_key, timeout)
-            self._clients[provider] = client
-            logger.info(f"{provider_name} client initialized")
+            self._clients[provider] = create_client(
+                provider,
+                api_key,
+                timeout=self._config.get_setting("api_timeout"),
+                deepl_plan=self._config.get_setting("deepl_plan"),
+            )
+            logger.info(f"{provider.label} client initialized")
         except Exception as e:
-            logger.error(f"Failed to initialize {provider_name} provider: {e}")
-
-    def _init_openai_provider(self) -> None:
-        """Initialize OpenAI provider with graceful degradation."""
-        self._initialize_provider(
-            provider=APIProvider.OPENAI,
-            config_key_name="openai_api_key",
-            key_prefix="sk-",
-            # make_request_sync does the retries
-            client_factory=lambda key, timeout: openai.OpenAI(api_key=key, timeout=timeout, max_retries=0),
-            provider_name="OpenAI",
-        )
-
-    def _init_google_provider(self) -> None:
-        """Initialize Google Generative AI (Gemini) provider with minimal adapter."""
-        self._initialize_provider(
-            provider=APIProvider.GOOGLE,
-            config_key_name="google_api_key",
-            key_prefix="AIza",
-            client_factory=lambda key, timeout: GoogleChatClientAdapter(api_key=key, timeout=timeout),
-            provider_name="Google Generative AI",
-        )
-
-    def _init_deepl_provider(self) -> None:
-        """Initialize DeepL translation provider (non-LLM)."""
-        self._initialize_provider(
-            provider=APIProvider.DEEPL,
-            config_key_name="deepl_api_key",
-            key_prefix="",  # DeepL keys don't have a stable prefix
-            client_factory=lambda key, timeout: DeepLClientAdapter(
-                api_key=key,
-                timeout=timeout,
-                plan=(self._config.get_setting("deepl_plan") or "free"),
-            ),
-            provider_name="DeepL",
-        )
+            logger.error(f"Failed to create the {provider.label} client: {e}")
 
     def get_client(self, provider: APIProvider) -> Optional[Any]:
         """
@@ -173,4 +91,5 @@ class ProviderRegistry:
 
 __all__ = [
     "ProviderRegistry",
+    "create_client",
 ]

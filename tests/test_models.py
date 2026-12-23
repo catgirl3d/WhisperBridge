@@ -10,6 +10,7 @@ This module tests model management functionality including:
 - Cache invalidation on API errors
 """
 
+import httpx
 import pytest
 
 from whisperbridge.core.api_manager.models import ModelManager
@@ -144,7 +145,7 @@ class TestGetAvailableModels:
         mock_models_response.data = [mocker.Mock(id="gpt-5.3")]
         mock_client.models.list.return_value = mock_models_response
         mock_openai_client_factory = mocker.patch(
-            "whisperbridge.core.api_manager.models.openai.OpenAI",
+            "whisperbridge.core.api_manager.providers.openai.OpenAI",
             return_value=mock_client,
         )
 
@@ -176,7 +177,7 @@ class TestGetAvailableModels:
         ]
         mock_client.models.list.return_value = mock_models_response
         mock_openai_client_factory = mocker.patch(
-            "whisperbridge.core.api_manager.models.openai.OpenAI",
+            "whisperbridge.core.api_manager.providers.openai.OpenAI",
             return_value=mock_client,
         )
 
@@ -189,6 +190,23 @@ class TestGetAvailableModels:
         assert source == ModelSource.API_TEMP_KEY.value
         mock_openai_client_factory.assert_called_once()
         assert model_manager.get_cached_models("openai") is None
+
+    @pytest.mark.parametrize(
+        ("provider", "key"), [(APIProvider.OPENAI, "sk-" + "a" * 48), (APIProvider.GOOGLE, "AIza" + "a" * 35)]
+    )
+    def test_check_of_a_typed_key_sends_one_request(self, model_manager, mocker, provider, key):
+        """The user is waiting: the client must not repeat the request on its own."""
+        send = mocker.patch.object(
+            httpx.HTTPTransport, "handle_request", autospec=True, side_effect=httpx.ReadTimeout("The read operation timed out")
+        )
+        mocker.patch("time.sleep")
+
+        assert model_manager.get_available_models(provider, temp_api_key=key) == ([], ModelSource.ERROR.value)
+
+        [call] = send.call_args_list
+        request = call.args[1]
+        assert key in request.headers.get("authorization", request.headers.get("x-goog-api-key"))
+        assert request.extensions["timeout"]["read"] == 10
 
 
 
@@ -472,7 +490,7 @@ class TestCredentialChangeGuard:
         mock_client = mocker.Mock()
         mock_client.models.list.side_effect = Exception("bad temp key")
         mocker.patch(
-            "whisperbridge.core.api_manager.models.openai.OpenAI",
+            "whisperbridge.core.api_manager.providers.openai.OpenAI",
             return_value=mock_client,
         )
 

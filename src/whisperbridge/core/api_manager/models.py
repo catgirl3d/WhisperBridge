@@ -8,8 +8,6 @@ available models from API providers, backed by an in-memory cache.
 import re
 import threading
 
-import openai
-
 from typing import Dict, List, Optional, Tuple
 
 from loguru import logger
@@ -20,8 +18,8 @@ from ..config import (
     get_google_model_excludes,
     get_openai_model_excludes,
 )
-from ...providers.google_chat_adapter import GoogleChatClientAdapter
 from ..provider_catalog import APIProvider
+from .providers import create_client
 from .types import ModelSource
 
 
@@ -270,10 +268,7 @@ class ModelManager:
         if temp_api_key:
             try:
                 logger.debug(f"Creating temporary client for {provider.value} using provided key.")
-                if provider == APIProvider.OPENAI:
-                    client = openai.OpenAI(api_key=temp_api_key, timeout=10)
-                elif provider == APIProvider.GOOGLE:
-                    client = GoogleChatClientAdapter(api_key=temp_api_key, timeout=10)
+                client = create_client(provider, temp_api_key, timeout=10)
                 source = ModelSource.API_TEMP_KEY
             except Exception as e:
                 logger.error(f"Failed to create temporary client: {e}")
