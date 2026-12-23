@@ -400,7 +400,6 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
             self._worker.finished.disconnect(self._on_translation_finished)
         except RuntimeError:  # already finished and deleted
             pass
-        self._worker.request_cancel()
         self._end_request()
         self.view.set_status("Cancelled", "error")
 

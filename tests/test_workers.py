@@ -105,7 +105,7 @@ class TestWorkers:
         from whisperbridge.services.translation_service import TranslationResponse
         from whisperbridge.ui_qt.workers import TranslationWorker
 
-        mock_get_service = mocker.patch('whisperbridge.services.translation_service.get_translation_service')
+        mock_get_service = mocker.patch('whisperbridge.ui_qt.workers.get_translation_service')
         mock_service = Mock()
         mock_service.translate_text.return_value = TranslationResponse(
             success=True,
@@ -130,7 +130,7 @@ class TestWorkers:
         from whisperbridge.services.translation_service import TranslationResponse
         from whisperbridge.ui_qt.workers import StyleWorker
 
-        mock_get_service = mocker.patch('whisperbridge.services.translation_service.get_translation_service')
+        mock_get_service = mocker.patch('whisperbridge.ui_qt.workers.get_translation_service')
         mock_service = Mock()
         mock_service.style_text.return_value = TranslationResponse(
             success=True,
@@ -155,7 +155,7 @@ class TestWorkers:
         from whisperbridge.services.translation_service import TranslationResponse
         from whisperbridge.ui_qt import workers
 
-        service = mocker.patch("whisperbridge.services.translation_service.get_translation_service").return_value
+        service = mocker.patch("whisperbridge.ui_qt.workers.get_translation_service").return_value
         getattr(service, method).return_value = TranslationResponse(
             success=False, error=APIError(APIErrorType.QUOTA_EXCEEDED, "quota exceeded")
         )
@@ -184,3 +184,16 @@ class TestWorkers:
         worker.run()
 
         assert results == [(False, APIError(APIErrorType.TIMEOUT, "The read operation timed out"))]
+
+    def test_update_download_can_be_cancelled(self, mocker):
+        """Closing the app must not wait for the rest of the file."""
+        from whisperbridge.ui_qt import workers
+
+        download = mocker.patch.object(workers.updater, "download")
+        worker = workers.UpdateDownloadWorker(Mock())
+        worker.run()
+        cancelled = download.call_args.kwargs["cancelled"]
+
+        assert not cancelled()
+        worker.request_cancel()
+        assert cancelled()

@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Qt
 
 from ..core import updater
 from ..core.api_manager import get_api_manager
-from ..core.api_manager.errors import APIError, APIErrorType, classify_error
+from ..core.api_manager.errors import classify_error
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import config_service
 from ..services.notification_service import get_notification_service
@@ -161,20 +161,6 @@ class ModelListWorker(QObject):
             self.finished.emit([], "error", self.request)
 
 
-class BaseWorker(QObject):
-    """Base class for background workers."""
-
-    finished = Signal(bool, object)  # success, result or error
-
-    def __init__(self):
-        super().__init__()
-        self._cancel_requested = False
-
-    def request_cancel(self):
-        """Request cancellation of the worker."""
-        self._cancel_requested = True
-
-
 class UpdateCheckWorker(QObject):
     """Worker for looking up a newer release on GitHub."""
 
@@ -188,12 +174,18 @@ class UpdateCheckWorker(QObject):
             self.finished.emit(None, str(e) or type(e).__name__)
 
 
-class UpdateDownloadWorker(BaseWorker):
+class UpdateDownloadWorker(QObject):
     """Worker for downloading a new version of the exe."""
+
+    finished = Signal(bool, str)  # success, error_message
 
     def __init__(self, update: updater.Update):
         super().__init__()
         self.update = update
+        self._cancel_requested = False
+
+    def request_cancel(self):
+        self._cancel_requested = True
 
     def run(self):
         try:
@@ -204,33 +196,23 @@ class UpdateDownloadWorker(BaseWorker):
             self.finished.emit(False, str(e) or type(e).__name__)
 
 
-def _run_translation_service_request(worker: BaseWorker, call):
-    """Run a translation-service call with cancel checks and result emission."""
+def _run_translation_service_request(worker: QObject, call):
+    """Emit the result of a translation-service call. It has to be emitted in any case: the thread ends only after that."""
     try:
-        if worker._cancel_requested:
-            worker.finished.emit(False, APIError(APIErrorType.UNKNOWN, "Request cancelled"))
-            return
-
-        from ..services.translation_service import get_translation_service
-        service = get_translation_service()
-
-        resp = call(service)
-
-        if worker._cancel_requested:
-            worker.finished.emit(False, APIError(APIErrorType.UNKNOWN, "Request cancelled"))
-            return
-
-        if resp.success:
-            worker.finished.emit(True, resp.translated_text or "")
+        response = call(get_translation_service())
+        if response.success:
+            worker.finished.emit(True, response.translated_text)
         else:
-            worker.finished.emit(False, resp.error)
+            worker.finished.emit(False, response.error)
     except Exception as e:
         logger.exception(f"{type(worker).__name__} failed: {e}")
         worker.finished.emit(False, classify_error(e))
 
 
-class TranslationWorker(BaseWorker):
+class TranslationWorker(QObject):
     """Worker for translating text in a background QThread."""
+
+    finished = Signal(bool, object)  # success, text or APIError
 
     def __init__(self, text_to_translate: str, ui_source_lang: str, ui_target_lang: str):
         super().__init__()
@@ -250,8 +232,10 @@ class TranslationWorker(BaseWorker):
         )
 
 
-class StyleWorker(BaseWorker):
+class StyleWorker(QObject):
     """Worker for styling (rewriting) text using presets in a background QThread."""
+
+    finished = Signal(bool, object)  # success, text or APIError
 
     def __init__(self, text_to_style: str, style_name: str):
         super().__init__()

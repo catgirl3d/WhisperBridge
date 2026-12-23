@@ -20,7 +20,6 @@ from whisperbridge.services.translation_service import TranslationResponse, Tran
 from whisperbridge.ui_qt.overlay_window import OverlayWindow
 from whisperbridge.ui_qt.workers import (
     ApiTestWorker,
-    BaseWorker,
     CaptureOcrTranslateWorker,
     StyleWorker,
     TranslationWorker,
@@ -28,8 +27,10 @@ from whisperbridge.ui_qt.workers import (
 )
 
 
-class ManualCompletionWorker(BaseWorker):
+class ManualCompletionWorker(QObject):
     """Test-only worker for setup and cleanup without translation execution."""
+
+    finished = Signal(bool, object)
 
     def run(self):
         pass
@@ -54,12 +55,18 @@ class UncancellableWorker(QObject):
         self.finished.emit()
 
 
-class CancellableCompletionWorker(BaseWorker):
+class CancellableCompletionWorker(QObject):
     """Test worker that remains active until cancellation is requested."""
+
+    finished = Signal(bool, object)
 
     def __init__(self):
         super().__init__()
         self.started = threading.Event()
+        self._cancel_requested = False
+
+    def request_cancel(self):
+        self._cancel_requested = True
 
     def run(self):
         self.started.set()
@@ -134,7 +141,7 @@ class TestQtIntegration:
             release[text].wait(5)
             return Mock(success=True, translated_text=f"{text} translated")
 
-        service = mocker.patch("whisperbridge.services.translation_service.get_translation_service").return_value
+        service = mocker.patch("whisperbridge.ui_qt.workers.get_translation_service").return_value
         service.translate_text = translate
         view = overlay.view
 
@@ -168,7 +175,7 @@ class TestQtIntegration:
             release.wait(5)
             return Mock(success=True, translated_text="old translation")
 
-        service = mocker.patch("whisperbridge.services.translation_service.get_translation_service").return_value
+        service = mocker.patch("whisperbridge.ui_qt.workers.get_translation_service").return_value
         service.translate_text = translate
         overlay.show_overlay("old text", "")
         overlay.view.translate_btn.click()
@@ -269,7 +276,7 @@ class TestQtIntegration:
         mock_service = Mock()
         mock_service.translate_text = Mock(side_effect=blocking_translate)
         mocker.patch(
-            'whisperbridge.services.translation_service.get_translation_service',
+            'whisperbridge.ui_qt.workers.get_translation_service',
             return_value=mock_service,
         )
 
@@ -279,16 +286,15 @@ class TestQtIntegration:
 
         assert overlay._translation_start_time is not None
         assert overlay.view.translate_btn.isEnabled() is True
-        worker = overlay._worker
 
         overlay._on_translate_clicked()
-        assert worker._cancel_requested
         release.set()
         qtbot.wait(50)
 
         assert overlay._translation_start_time is None
         assert overlay.view.translate_btn.isEnabled() is True
         assert "cancel" in overlay.view.status_label.text().lower()
+        assert overlay.view.translated_text.toPlainText() == ""
 
     @pytest.fixture
     def ready_overlay(self, overlay, mocker):
@@ -467,50 +473,24 @@ class TestQtIntegration:
 
     # --- Additional Coverage Tests ---
 
-    def test_translation_worker_empty_response(self, qtbot, mocker):
-        """Test TranslationWorker handles empty API response."""
-        mock_service = Mock()
-        mock_service.translate_text = Mock(return_value=Mock(success=True, translated_text=None))
-
-        mocker.patch('whisperbridge.services.translation_service.get_translation_service', return_value=mock_service)
-        worker = TranslationWorker("Hello", "en", "es")
-        finished_spy = QSignalSpy(worker.finished)
-        worker.run()
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0)[0] is True
-        assert finished_spy.at(0)[1] == ""
-
     def test_translation_worker_service_error(self, qtbot, mocker):
         """Test TranslationWorker handles service errors."""
         mock_service = Mock()
         mock_service.translate_text = Mock(side_effect=Exception("Service unavailable"))
 
-        mocker.patch('whisperbridge.services.translation_service.get_translation_service', return_value=mock_service)
+        mocker.patch('whisperbridge.ui_qt.workers.get_translation_service', return_value=mock_service)
         worker = TranslationWorker("Hello", "en", "es")
         finished_spy = QSignalSpy(worker.finished)
         worker.run()
         assert finished_spy.count() == 1
         assert finished_spy.at(0) == [False, APIError(APIErrorType.UNKNOWN, "Service unavailable")]
 
-    def test_style_worker_empty_response(self, qtbot, mocker):
-        """Test StyleWorker handles empty API response."""
-        mock_service = Mock()
-        mock_service.style_text = Mock(return_value=Mock(success=True, translated_text=None))
-
-        mocker.patch('whisperbridge.services.translation_service.get_translation_service', return_value=mock_service)
-        worker = StyleWorker("Raw", "Formal")
-        finished_spy = QSignalSpy(worker.finished)
-        worker.run()
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0)[0] is True
-        assert finished_spy.at(0)[1] == ""
-
     def test_style_worker_service_error(self, qtbot, mocker):
         """Test StyleWorker handles service errors."""
         mock_service = Mock()
         mock_service.style_text = Mock(side_effect=Exception("Service unavailable"))
 
-        mocker.patch('whisperbridge.services.translation_service.get_translation_service', return_value=mock_service)
+        mocker.patch('whisperbridge.ui_qt.workers.get_translation_service', return_value=mock_service)
         worker = StyleWorker("Raw", "Formal")
         finished_spy = QSignalSpy(worker.finished)
         worker.run()
