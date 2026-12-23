@@ -22,7 +22,7 @@ from ..utils.language_utils import detect_language, get_language_name, get_suppo
 from .styled_overlay_base import StyledOverlayWindow
 from .translator_settings_dialog import TranslatorSettingsDialog
 from .translator_view import TranslatorView
-from .workers import StyleWorker, TranslationWorker, start_qt_worker
+from .workers import StyleWorker, TranslationWorker
 
 API_STATE_SETTINGS = ("api_provider", "openai_api_key", "google_api_key", "deepl_api_key")
 
@@ -43,10 +43,7 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self._ui_service = ui_service
         self._translator_settings_dialog = None
         self._translation_start_time = None
-        self._translation_worker = None
-        self._translation_thread = None
-        self._style_worker = None
-        self._style_thread = None
+        self._worker = None  # of the running request
 
         # Loading animation: rotating icon in the compact view, dots after the text in the full one
         self._loading_timer = QTimer(self)
@@ -324,9 +321,10 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
     # --- Requests -----------------------------------------------------------------
 
     def _setup_worker(self, worker_class, *args):
-        """Generic method to set up and start a worker in a background thread."""
+        """Run a request in a background thread that is stopped if the request never ends."""
         worker = worker_class(*args)
-        _, thread = start_qt_worker(worker, self._on_translation_finished)
+        # The app stops the thread on exit
+        thread, _ = self._ui_service.app.create_and_run_worker(worker, self._on_translation_finished)
 
         # Watchdog: if the worker never finishes (e.g. a hung network call),
         # stop its thread after twice the API timeout.
@@ -346,13 +344,10 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
             if not thread.wait(2000):
                 logger.error("Worker thread did not stop after watchdog quit; abandoning it")
 
-        def cleanup_watchdog():
-            watchdog.deleteLater()
-
         watchdog.timeout.connect(_stop_thread_after_watchdog_timeout)
-        thread.finished.connect(cleanup_watchdog, Qt.ConnectionType.QueuedConnection)
+        thread.finished.connect(watchdog.deleteLater, Qt.ConnectionType.QueuedConnection)
         watchdog.start(watchdog_timeout * 1000)
-        return worker, thread
+        return worker
 
     def _on_translate_clicked(self):
         """Translate or restyle the original text, or cancel the request that is already running."""
@@ -370,12 +365,12 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
         if self.view.mode_combo.currentText() == "Style":
             self._start_loading_animation("Styling")
-            self._style_worker, self._style_thread = self._setup_worker(
+            self._worker = self._setup_worker(
                 StyleWorker, text, self.view.style_combo.currentText()
             )
         else:
             self._start_loading_animation("Translating")
-            self._translation_worker, self._translation_thread = self._setup_worker(
+            self._worker = self._setup_worker(
                 TranslationWorker, text, self.view.source_combo.currentData(), self.view.target_combo.currentData()
             )
 
@@ -413,86 +408,15 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self._apply_mode_visibility()
 
     def _cancel_active_request(self):
-        """Cancel active translation/style request and restore UI state."""
-        translation_worker = getattr(self, "_translation_worker", None)
-        translation_thread = getattr(self, "_translation_thread", None)
-        style_worker = getattr(self, "_style_worker", None)
-        style_thread = getattr(self, "_style_thread", None)
-
+        """Give up the running request. Its thread ends by itself when the network call returns."""
         try:
-            translation_running = translation_thread is not None and translation_thread.isRunning()
-        except RuntimeError:  # C++ object already deleted
-            translation_running = False
-        try:
-            style_running = style_thread is not None and style_thread.isRunning()
-        except RuntimeError:
-            style_running = False
-
-        if translation_running or not style_running:
-            worker = translation_worker
-            thread = translation_thread
-        else:
-            worker = style_worker
-            thread = style_thread
-
-        if worker is not None:
-            for signal, handler in (
-                (worker.finished, self._on_translation_finished),
-            ):
-                try:
-                    signal.disconnect(handler)
-                except (RuntimeError, TypeError):
-                    pass
-
-            if hasattr(worker, "request_cancel"):
-                try:
-                    worker.request_cancel()
-                except Exception as e:
-                    logger.debug(f"Failed to request worker cancellation: {e}")
-
-        if thread is not None:
-            try:
-                if thread.isRunning():
-                    thread.quit()
-            except Exception as e:
-                logger.debug(f"Failed to quit worker thread: {e}")
-
+            # Otherwise its late answer would be taken for the answer to the next request
+            self._worker.finished.disconnect(self._on_translation_finished)
+        except RuntimeError:  # already finished and deleted
+            pass
+        self._worker.request_cancel()
         self._end_request()
         self.view.set_status("Cancelled", "error")
-
-    def shutdown_workers(self):
-        """Cancel and wait for all live request worker threads during application shutdown."""
-        pairs = (
-            (getattr(self, "_translation_worker", None), getattr(self, "_translation_thread", None)),
-            (getattr(self, "_style_worker", None), getattr(self, "_style_thread", None)),
-        )
-
-        threads = []
-        for worker, thread in pairs:
-            if worker is not None and hasattr(worker, "request_cancel"):
-                try:
-                    worker.request_cancel()
-                except Exception as e:
-                    logger.debug(f"Failed to request worker cancellation during shutdown: {e}")
-            try:
-                if thread is not None and thread.isRunning():
-                    thread.quit()
-                    threads.append(thread)
-            except RuntimeError:  # C++ object already deleted
-                pass
-
-        deadline = time.monotonic() + 5.0
-        while any(thread.isRunning() for thread in threads):
-            remaining_ms = int((deadline - time.monotonic()) * 1000)
-            if remaining_ms <= 0:
-                break
-            for thread in threads:
-                if thread.isRunning():
-                    thread.wait(min(100, remaining_ms))
-
-        for thread in threads:
-            if thread.isRunning():
-                logger.warning("Overlay worker thread did not stop during shutdown")
 
     def _start_loading_animation(self, text: str):
         """Animate the translate button and the status until the request ends."""

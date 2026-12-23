@@ -47,28 +47,19 @@ class ManualCompletionWorker(BaseWorker):
     def complete_error(self):
         self.finished.emit(False, self.error_message)
 
-    @Slot()
-    def complete_both(self):
-        self.finished.emit(False, self.error_message)
 
-
-class ShutdownWorker(QObject):
-    """Worker that exits only after observing the real cancellation request."""
+class UncancellableWorker(QObject):
+    """Like the workers of the settings dialog: has no request_cancel, ends when its network call returns."""
 
     finished = Signal()
 
     def __init__(self):
         super().__init__()
-        self._cancel_requested = False
         self.started = threading.Event()
-
-    def request_cancel(self):
-        self._cancel_requested = True
 
     def run(self):
         self.started.set()
-        while not self._cancel_requested:
-            time.sleep(0.01)
+        time.sleep(0.2)
         self.finished.emit()
 
 
@@ -78,20 +69,12 @@ class CancellableCompletionWorker(BaseWorker):
     def __init__(self):
         super().__init__()
         self.started = threading.Event()
-        self._completed = False
 
     def run(self):
         self.started.set()
         while not self._cancel_requested:
             time.sleep(0.005)
-        if not self._completed:
-            self.finished.emit(True, "cancelled")
-
-    @Slot()
-    def complete_success(self):
-        self._completed = True
-        self._cancel_requested = True
-        self.finished.emit(True, "completed")
+        self.finished.emit(True, "cancelled")
 
 
 # --- Qt Integration Tests ---
@@ -106,24 +89,23 @@ class TestQtIntegration:
         yield mock_warn
 
     @pytest.fixture
-    def overlay(self, qtbot, mocker):
+    def overlay(self, qtbot):
         """Real overlay; threads it leaves running are stopped, or Qt would abort the whole test run."""
         threads = []
 
-        def start_and_remember(worker, on_finished=None):
+        def create_and_run_worker(worker, on_finished):
             worker, thread = start_qt_worker(worker, on_finished)
             threads.append(thread)
-            return worker, thread
+            return thread, worker
 
-        mocker.patch("whisperbridge.ui_qt.overlay_window.start_qt_worker", start_and_remember)
-        window = OverlayWindow(Mock())
+        window = OverlayWindow(Mock(app=Mock(create_and_run_worker=create_and_run_worker)))
         window._update_layout()
         qtbot.addWidget(window)
         yield window
         for thread in threads:
             if shiboken6.isValid(thread):
                 thread.quit()
-                thread.wait(1000)
+                thread.wait(6000)
 
     def test_font_size_changed_in_the_dialog_is_applied_at_once(self, overlay):
         """Both text fields follow the setting: at creation and while the window is open."""
@@ -138,78 +120,84 @@ class TestQtIntegration:
 
     # --- Worker Thread Lifecycle Tests ---
 
-    def test_shutdown_workers_cancels_current_style_worker_after_translation_completion(self, qtbot, overlay):
-        """Shutdown must cancel the live style worker, not a completed translation worker."""
-        translation_worker, translation_thread = overlay._setup_worker(CancellableCompletionWorker)
-        overlay._translation_worker = translation_worker
-        overlay._translation_thread = translation_thread
-        assert translation_worker.started.wait(1.0)
+    def test_closing_the_app_stops_the_request_of_the_translator_window(self, qtbot, mocker):
+        from whisperbridge.ui_qt.app import QtApp
 
-        with qtbot.waitSignal(translation_thread.finished, timeout=1000):
-            translation_worker.complete_success()
-
-        # The stale completed pair stays in the fields but is inert: shutdown
-        # must cancel the new live style pair instead of the finished one.
-        style_worker, style_thread = overlay._setup_worker(CancellableCompletionWorker)
-        overlay._style_worker = style_worker
-        overlay._style_thread = style_thread
-        assert style_worker.started.wait(1.0)
-
-        overlay.shutdown_workers()
-
-        # Cancelling the stale worker too is harmless; what matters is that
-        # the live style pair received cancellation and both threads stopped.
-        assert style_worker._cancel_requested is True
-        assert style_thread.isFinished()
-
-    def test_shutdown_workers_waits_after_request_cancel(self, qtbot, overlay):
-        """Shutdown waits for a thread even when request cancellation already cleared the marker."""
-        worker, thread = overlay._setup_worker(CancellableCompletionWorker)
-        overlay._translation_worker = worker
-        overlay._translation_thread = thread
+        mocker.patch("whisperbridge.ui_qt.app.get_api_manager")
+        app = QtApp()
+        window = OverlayWindow(Mock(app=app))
+        qtbot.addWidget(window)
+        worker = window._setup_worker(CancellableCompletionWorker)
+        thread = worker.thread()
         assert worker.started.wait(1.0)
-        overlay._translation_start_time = time.monotonic()
 
-        overlay._cancel_active_request()
-        assert overlay._translation_start_time is None
-        overlay.shutdown_workers()
+        app.shutdown()
 
+        assert worker._cancel_requested is True
         assert thread.isFinished()
 
-    def test_shutdown_workers_cancels_both_live_pairs(self, qtbot, overlay):
-        """If translation and style pairs are both live, both workers get cancelled."""
-        translation_worker, translation_thread = overlay._setup_worker(CancellableCompletionWorker)
-        style_worker, style_thread = overlay._setup_worker(CancellableCompletionWorker)
-        overlay._translation_worker = translation_worker
-        overlay._translation_thread = translation_thread
-        overlay._style_worker = style_worker
-        overlay._style_thread = style_thread
-        assert translation_worker.started.wait(1.0)
-        assert style_worker.started.wait(1.0)
+    def test_late_answer_of_a_cancelled_request_is_not_taken_for_the_next_one(
+        self, qtbot, overlay, mocker, mock_qmessagebox
+    ):
+        """The network call of a cancelled request goes on while the next one is already running."""
+        config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
+        started = {"one": threading.Event(), "two": threading.Event()}
+        release = {"one": threading.Event(), "two": threading.Event()}
 
-        overlay.shutdown_workers()
+        def translate(text, **_):
+            started[text].set()
+            release[text].wait(5)
+            return Mock(success=True, translated_text=f"{text} translated")
 
-        assert translation_worker._cancel_requested is True
-        assert style_worker._cancel_requested is True
-        assert translation_thread.isFinished()
-        assert style_thread.isFinished()
+        service = mocker.patch("whisperbridge.services.translation_service.get_translation_service").return_value
+        service.translate_text = translate
+        view = overlay.view
 
-    def test_qt_app_shutdown_cancels_and_joins_worker(self, qapp, mocker):
-        """Shutdown cancels a real worker and waits for its QThread to finish."""
+        view.original_text.setPlainText("one")
+        view.translate_btn.click()
+        assert started["one"].wait(1.0)
+        clicked_at = time.monotonic()
+        view.translate_btn.click()
+        assert time.monotonic() - clicked_at < 0.5  # the window must not wait for the network
+        view.original_text.setPlainText("two")
+        view.translate_btn.click()
+        assert started["two"].wait(1.0)
+
+        release["one"].set()
+        qtbot.wait(200)
+        assert view.translated_text.toPlainText() == ""
+        assert view.status_label.text().startswith("Request sent")
+
+        release["two"].set()
+        qtbot.waitUntil(lambda: view.translated_text.toPlainText() == "two translated", timeout=2000)
+        mock_qmessagebox.assert_not_called()
+
+    def test_cancel_at_the_moment_the_request_finishes(self, qtbot, overlay):
+        """The worker is deleted in its own thread before the window hears of the result."""
+        overlay._translation_start_time = time.time()
+        overlay._worker = worker = overlay._setup_worker(ManualCompletionWorker)
+        thread = worker.thread()
+        QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
+        assert thread.wait(1000)
+        assert not shiboken6.isValid(worker)
+
+        overlay._on_translate_clicked()
+        qtbot.wait(50)
+
+        assert overlay.view.status_label.text() == "Cancelled"
+        assert overlay.view.translated_text.toPlainText() == ""
+
+    def test_qt_app_shutdown_waits_for_a_worker_that_cannot_be_cancelled(self, qapp, mocker):
         from whisperbridge.ui_qt.app import QtApp
 
         mocker.patch("whisperbridge.ui_qt.app.get_api_manager", return_value=Mock())
         app = QtApp()
-        worker = ShutdownWorker()
+        worker = UncancellableWorker()
         thread, _ = app.create_and_run_worker(worker, lambda: None)
 
         assert worker.started.wait(1.0)
-        started_at = time.monotonic()
         app.shutdown()
-        elapsed = time.monotonic() - started_at
 
-        assert elapsed < 5.5
-        assert worker._cancel_requested is True
         assert thread.isFinished()
 
     def test_qt_app_shutdown_runs_every_step_once_even_if_one_fails(self, qapp, mocker):
@@ -234,7 +222,8 @@ class TestQtIntegration:
     def test_watchdog_cleanup_on_success(self, qtbot, overlay):
         """Verify watchdog cleanup after a manual successful completion."""
         timers_before = len(overlay.findChildren(QTimer))
-        worker, thread = overlay._setup_worker(ManualCompletionWorker, "Translated text")
+        worker = overlay._setup_worker(ManualCompletionWorker, "Translated text")
+        thread = worker.thread()
         
         with qtbot.waitSignal(thread.finished, timeout=1000):
             assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
@@ -244,7 +233,8 @@ class TestQtIntegration:
     def test_watchdog_cleanup_on_error(self, qtbot, overlay):
         """Verify watchdog cleanup after a manual worker error."""
         timers_before = len(overlay.findChildren(QTimer))
-        worker, thread = overlay._setup_worker(ManualCompletionWorker, "result", "Some error")
+        worker = overlay._setup_worker(ManualCompletionWorker, "result", "Some error")
+        thread = worker.thread()
         
         with qtbot.waitSignal(thread.finished, timeout=1000):
             assert QMetaObject.invokeMethod(worker, "complete_error", Qt.QueuedConnection)
@@ -276,8 +266,10 @@ class TestQtIntegration:
 
         assert overlay._translation_start_time is not None
         assert overlay.view.translate_btn.isEnabled() is True
+        worker = overlay._worker
 
         overlay._on_translate_clicked()
+        assert worker._cancel_requested
         release.set()
         qtbot.wait(50)
 
@@ -289,7 +281,7 @@ class TestQtIntegration:
     def ready_overlay(self, overlay, mocker):
         """Overlay with a configured key; requests are recorded instead of being started."""
         config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
-        overlay.setup_worker = mocker.patch.object(overlay, "_setup_worker", return_value=(Mock(), Mock()))
+        overlay.setup_worker = mocker.patch.object(overlay, "_setup_worker", return_value=Mock())
         overlay.view.original_text.setPlainText("hello")
         return overlay
 
@@ -377,7 +369,8 @@ class TestQtIntegration:
         
         # Patch QTimer.start to capture the timeout value
         mock_start = mocker.patch('whisperbridge.ui_qt.overlay_window.QTimer.start')
-        worker, thread = overlay._setup_worker(ManualCompletionWorker)
+        worker = overlay._setup_worker(ManualCompletionWorker)
+        thread = worker.thread()
         
         # Verify QTimer.start was called with expected timeout (in ms)
         assert mock_start.called
@@ -392,7 +385,8 @@ class TestQtIntegration:
 
     def test_watchdog_stops_the_thread_of_a_request_that_never_ends(self, qtbot, overlay):
         timers_before = set(overlay.findChildren(QTimer))
-        _, thread = overlay._setup_worker(ManualCompletionWorker)
+        worker = overlay._setup_worker(ManualCompletionWorker)
+        thread = worker.thread()
         (watchdog,) = set(overlay.findChildren(QTimer)) - timers_before
 
         with qtbot.waitSignal(thread.finished, timeout=1000):
@@ -466,7 +460,8 @@ class TestQtIntegration:
         destroyed_spies = []
 
         for i in range(10):
-            worker, thread = overlay._setup_worker(ManualCompletionWorker)
+            worker = overlay._setup_worker(ManualCompletionWorker)
+            thread = worker.thread()
             workers_and_threads.append((worker, thread))
             destroyed_spy = QSignalSpy(worker.destroyed)
             destroyed_spies.append(destroyed_spy)
@@ -481,7 +476,8 @@ class TestQtIntegration:
         threads_and_spies = []
 
         for i in range(10):
-            worker, thread = overlay._setup_worker(ManualCompletionWorker)
+            worker = overlay._setup_worker(ManualCompletionWorker)
+            thread = worker.thread()
             destroyed_spy = QSignalSpy(thread.destroyed)
             threads_and_spies.append((thread, destroyed_spy))
             with qtbot.waitSignal(thread.finished, timeout=1000):

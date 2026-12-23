@@ -195,10 +195,9 @@ class UIService:
 
     @ui_action
     def shutdown_ui(self):
-        """Remove the tray icon, stop overlay requests and hide the windows."""
+        """Remove the tray icon and hide the windows."""
         self.tray_manager.dispose()
         for overlay in self.overlay_windows.values():
-            overlay.shutdown_workers()
             overlay.dismiss()
         if self.reader_window:
             self.reader_window.dismiss()

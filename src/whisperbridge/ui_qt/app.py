@@ -152,40 +152,16 @@ class QtApp(QObject, SettingsObserver):
 
         self.is_running = False
 
-        # Cancel and drain workers before tearing down services that receive their signals.
+        # Stop the workers before the services that receive their signals
         worker_threads = list(self._worker_threads)
-        shutdown_deadline = time.monotonic() + 5.0
-
-        # Pass 1: signal cancellation and quit for every worker concurrently,
-        # so no thread's wait blocks another worker from receiving its cancel.
         for thread, worker in worker_threads:
-            try:
-                request_cancel = getattr(worker, "request_cancel", None)
-                if callable(request_cancel):
-                    request_cancel()
-            except Exception as e:
-                logger.warning(f"Error requesting worker cancellation: {e}")
-
-            try:
-                thread.quit()
-            except Exception as e:
-                logger.warning(f"Error stopping worker thread: {e}")
-
-        # Pass 2: bounded join within the shared deadline.
-        threads = [thread for thread, _ in worker_threads]
-        while any(thread.isRunning() for thread in threads):
-            remaining_ms = int((shutdown_deadline - time.monotonic()) * 1000)
-            if remaining_ms <= 0:
-                break
-            for thread in threads:
-                if thread.isRunning():
-                    thread.wait(min(100, remaining_ms))
-
+            if hasattr(worker, "request_cancel"):
+                worker.request_cancel()
+            thread.quit()
+        deadline = time.monotonic() + 5
         for thread, worker in worker_threads:
-            if thread.isRunning():
-                logger.warning(
-                    f"Worker thread {worker.__class__.__name__} did not stop during shutdown"
-                )
+            if not thread.wait(max(0, int((deadline - time.monotonic()) * 1000))):
+                logger.warning(f"Worker thread {type(worker).__name__} did not stop during shutdown")
 
         # One failed step must not skip the others
         steps = [get_api_manager().shutdown]  # provider clients hold HTTP connection pools
