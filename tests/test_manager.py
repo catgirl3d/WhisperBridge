@@ -311,14 +311,14 @@ class TestMakeRequestSync:
         assert mock_client.chat.completions.create.call_count == 1
 
     @pytest.mark.parametrize(
-        ("failure", "expected_error", "expected_requests"),
+        ("failure", "expected_error", "expected_pauses"),
         [
-            pytest.param("server-error", openai.InternalServerError, 3, id="server-error-retried"),
-            pytest.param("timeout", openai.APITimeoutError, 1, id="timeout-not-retried"),
+            pytest.param("server-error", openai.InternalServerError, [1, 2], id="server-error-retried"),
+            pytest.param("timeout", openai.APITimeoutError, [], id="timeout-not-retried"),
         ],
     )
     def test_make_request_sync_retries_are_not_multiplied_by_the_real_openai_client(
-        self, api_manager, mock_config_service, mocker, failure, expected_error, expected_requests
+        self, api_manager, mock_config_service, mocker, failure, expected_error, expected_pauses
     ):
         """Only make_request_sync retries; the OpenAI client underneath must not repeat the request."""
         mock_config_service.get_setting.side_effect = lambda key: {
@@ -333,7 +333,7 @@ class TestMakeRequestSync:
             return httpx.Response(500, json={"error": {"message": "boom"}}, request=request)
 
         send_request = mocker.patch.object(httpx.HTTPTransport, "handle_request", autospec=True, side_effect=send)
-        mocker.patch("time.sleep")
+        sleep = mocker.patch("time.sleep")
         api_manager.initialize()
 
         with pytest.raises(expected_error):
@@ -343,7 +343,8 @@ class TestMakeRequestSync:
                 messages=[{"role": "user", "content": "Hello"}],
             )
 
-        assert send_request.call_count == expected_requests
+        assert [pause.args[0] for pause in sleep.call_args_list] == expected_pauses
+        assert send_request.call_count == len(expected_pauses) + 1
 
 
 class TestTranslationRequests:

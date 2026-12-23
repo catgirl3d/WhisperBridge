@@ -176,7 +176,7 @@ class APIManager:
     @requires_initialization
     @retry(
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=4, max=60),
+        wait=wait_exponential(),  # 1 s, then 2 s: the user is waiting
         retry=retry_if_exception(is_retryable),
         reraise=True,
     )
