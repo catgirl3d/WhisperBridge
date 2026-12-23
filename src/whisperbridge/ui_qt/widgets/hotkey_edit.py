@@ -53,16 +53,7 @@ class HotkeyEdit(QLineEdit):
             return
 
         # Build combination string
-        parts = []
-        
-        if modifiers & Qt.ControlModifier:
-            parts.append("ctrl")
-        if modifiers & Qt.AltModifier:
-            parts.append("alt")
-        if modifiers & Qt.ShiftModifier:
-            parts.append("shift")
-        if modifiers & Qt.MetaModifier:
-            parts.append("win")
+        parts = self._modifier_names(modifiers)
 
         # Get key name
         # Priority: Native VK (physical key) -> Qt Key Map
@@ -88,19 +79,21 @@ class HotkeyEdit(QLineEdit):
         self.clearFocus()
 
     def _update_display(self, modifiers):
-        parts = []
-        if modifiers & Qt.ControlModifier:
-            parts.append("ctrl")
-        if modifiers & Qt.AltModifier:
-            parts.append("alt")
-        if modifiers & Qt.ShiftModifier:
-            parts.append("shift")
-        if modifiers & Qt.MetaModifier:
-            parts.append("win")
+        parts = self._modifier_names(modifiers)
             
         display_text = "+".join(parts) + "+..." if parts else ""
         logger.debug(f"HotkeyEdit: Updating display with modifiers: '{display_text}'")
         self.setText(display_text)
+
+    @staticmethod
+    def _modifier_names(modifiers) -> list:
+        names = (
+            (Qt.ControlModifier, "ctrl"),
+            (Qt.AltModifier, "alt"),
+            (Qt.ShiftModifier, "shift"),
+            (Qt.MetaModifier, "win"),
+        )
+        return [name for modifier, name in names if modifiers & modifier]
 
     def clear_hotkey(self):
         self.setText("")
@@ -115,14 +108,7 @@ class HotkeyEdit(QLineEdit):
         self.setText("<Press keys...>")
         self._recording = True
         
-        try:
-            from ..app import get_qt_app
-            app = get_qt_app()
-            # Use hasattr() to safely check if hotkey_service exists and is not None
-            if app and app.services and hasattr(app.services, 'hotkey_service') and app.services.hotkey_service:
-                app.services.hotkey_service.set_paused(True)
-        except Exception as e:
-            logger.debug(f"HotkeyEdit: Failed to pause hotkeys: {e}")
+        self._set_hotkeys_paused(True)
 
     def focusOutEvent(self, event):
         """Resume global hotkeys and restore if cancelled."""
@@ -134,14 +120,15 @@ class HotkeyEdit(QLineEdit):
             self.setText(getattr(self, '_temp_original_hotkey', ""))
             self._recording = False
             
-        try:
-            from ..app import get_qt_app
-            app = get_qt_app()
-            # Use hasattr() to safely check if hotkey_service exists and is not None
-            if app and app.services and hasattr(app.services, 'hotkey_service') and app.services.hotkey_service:
-                app.services.hotkey_service.set_paused(False)
-        except Exception as e:
-            logger.debug(f"HotkeyEdit: Failed to resume hotkeys: {e}")
+        self._set_hotkeys_paused(False)
+
+    def _set_hotkeys_paused(self, paused: bool):
+        """Global hotkeys must not fire while a new one is being pressed."""
+        from ..app import get_qt_app  # circular import
+
+        services = get_qt_app().services
+        if services and services.hotkey_service:
+            services.hotkey_service.set_paused(paused)
 
     def _qt_key_to_str(self, key) -> Optional[str]:
         # Map Qt keys to our internal string format (which WIN_VK_MAP understands)
