@@ -247,7 +247,7 @@ class APIManager:
         final_model = self._resolve_model(
             model_hint,
             selected_provider,
-            missing_message="Model name must be provided for the translation request.",
+            missing_message="No translation model is selected. Choose one in the settings.",
         )
 
         if selected_provider == APIProvider.DEEPL:
@@ -298,7 +298,7 @@ class APIManager:
         final_model = self._resolve_model(
             model_hint,
             selected_provider,
-            missing_message="Model hint must be provided for vision request.",
+            missing_message="No vision model is selected. Choose one in the settings.",
         )
 
         # 3. Validate provider supports vision
@@ -329,43 +329,8 @@ class APIManager:
         return response, final_model
 
     def extract_text_from_response(self, response: Any) -> str:
-        """
-        Safely extracts text content from API response objects.
-
-        Handles both object-based responses (OpenAI-like) and dict-based responses.
-
-        Args:
-            response: API response object (OpenAI-like structure or dict)
-
-        Returns:
-            Extracted text content, or empty string if extraction fails
-        """
-        try:
-            # Try dict-based structure first (Google Gemini normalized)
-            if isinstance(response, dict) and 'choices' in response and response['choices']:
-                choice = response['choices'][0]
-                if isinstance(choice, dict) and 'message' in choice:
-                    message = choice['message']
-                    if isinstance(message, dict) and 'content' in message:
-                        return message['content']
-        except (KeyError, IndexError, TypeError):
-            pass
-
-        try:
-            # Try OpenAI-like object structure
-            if not isinstance(response, dict) and hasattr(response, 'choices'):
-                choices = getattr(response, 'choices', [])
-                if choices:
-                    choice = choices[0]
-                    if hasattr(choice, 'message'):
-                        message = choice.message
-                        if hasattr(message, 'content'):
-                            return getattr(message, 'content', '')
-        except (AttributeError, IndexError, TypeError):
-            pass
-
-        logger.warning(f"Failed to extract text from response. Response type: {type(response)}")
-        return ""
+        """Text of the answer, "" if there is none. All providers answer in the OpenAI format."""
+        return (response.choices[0].message.content or "") if response.choices else ""
 
     @requires_initialization
     def get_available_models_sync(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> tuple[List[str], str]:

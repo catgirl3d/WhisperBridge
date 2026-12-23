@@ -13,6 +13,7 @@ This module tests API manager integration functionality including:
 import httpx
 import openai
 import pytest
+from openai.types.chat import ChatCompletion
 
 from whisperbridge.core.config import Settings
 from whisperbridge.core.provider_catalog import APIProvider
@@ -497,60 +498,22 @@ class TestVisionRequests:
 
 
 class TestExtractTextFromResponse:
-    """Tests for extract_text_from_response method."""
+    """The answer of the model, in the format of the OpenAI client."""
 
-    def test_extract_text_from_openai_response(self, api_manager, mocker):
-        """Test extracting text from OpenAI object-based response."""
-        # Arrange
-        mock_message = mocker.Mock()
-        mock_message.content = "Hello"
-        mock_choice = mocker.Mock()
-        mock_choice.message = mock_message
-        mock_response = mocker.Mock()
-        mock_response.choices = [mock_choice]
-
-        # Act
-        result = api_manager.extract_text_from_response(mock_response)
-
-        # Assert
-        assert result == "Hello"
-
-    def test_extract_text_from_google_dict_response(self, api_manager, mocker):
-        """Test extracting text from Google dict-based response."""
-        # Arrange
-        mock_response = {
-            "choices": [
-                {
-                    "message": {
-                        "content": "Hi"
-                    }
-                }
-            ]
-        }
-
-        # Act
-        result = api_manager.extract_text_from_response(mock_response)
-
-        # Assert
-        assert result == "Hi"
-
-    def test_extract_text_from_invalid_response(self, api_manager, loguru_caplog, mocker):
-        """Test graceful handling of invalid response."""
-        # Arrange
-        invalid_responses = [None, "string", {}, {"choices": []}]
-
-        for invalid_response in invalid_responses:
-            # Act
-            result = api_manager.extract_text_from_response(invalid_response)
-
-            # Assert
-            assert result == ""
-
-        # Check that warning was logged (at least once)
-        assert any(
-            "Failed to extract text from response" in record.message
-            for record in loguru_caplog.records
+    @pytest.mark.parametrize(
+        ("choices", "text"),
+        [
+            ([{"message": {"role": "assistant", "content": "Hello"}, "finish_reason": "stop", "index": 0}], "Hello"),
+            ([{"message": {"role": "assistant", "content": None}, "finish_reason": "stop", "index": 0}], ""),
+            ([], ""),
+        ],
+    )
+    def test_text_of_the_answer(self, api_manager, choices, text):
+        response = ChatCompletion.model_validate(
+            {"id": "1", "object": "chat.completion", "created": 0, "model": "m", "choices": choices}
         )
+
+        assert api_manager.extract_text_from_response(response) == text
 
 
 class TestShutdown:
