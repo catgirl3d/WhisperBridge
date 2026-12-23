@@ -6,12 +6,21 @@ Note: Python path is configured via pyproject.toml's pythonpath setting.
 """
 
 import logging
+import tempfile
 from pathlib import Path
 
 import keyring
 import pytest
+from keyring.backends import null
 from keyring.errors import PasswordDeleteError
 from loguru import logger
+
+from whisperbridge.core import config
+
+# Code running between tests (e.g. a timer of a closing window) must not reach the real profile either, so defaults are set for the whole process.
+keyring.set_keyring(null.Keyring())
+_profile_dir = tempfile.TemporaryDirectory(prefix="whisperbridge-tests-")
+config.get_config_path = lambda: Path(_profile_dir.name)
 
 
 @pytest.fixture(autouse=True)
