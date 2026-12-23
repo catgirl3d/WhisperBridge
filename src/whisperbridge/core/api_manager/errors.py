@@ -19,6 +19,7 @@ from enum import Enum
 from functools import wraps
 from typing import Any, Dict, Optional
 
+import httpx
 from loguru import logger
 
 
@@ -82,7 +83,7 @@ def classify_error(error: Exception) -> APIError:
         error_type = APIErrorType.RATE_LIMIT
     elif "timeout" in name or mentions("timeout", "timed out"):
         error_type = APIErrorType.TIMEOUT
-    elif "connect" in name or mentions("network", "connection", "dns"):
+    elif isinstance(error, (httpx.NetworkError, httpx.RemoteProtocolError)) or mentions("network", "connection", "dns"):
         error_type = APIErrorType.NETWORK
     elif status is not None and status >= 500:
         error_type = APIErrorType.SERVER_ERROR
@@ -90,7 +91,7 @@ def classify_error(error: Exception) -> APIError:
         error_type = APIErrorType.INVALID_REQUEST
     else:
         error_type = APIErrorType.UNKNOWN
-    return APIError(error_type, str(error))
+    return APIError(error_type, str(error) or type(error).__name__)
 
 
 def is_retryable(error: Exception) -> bool:

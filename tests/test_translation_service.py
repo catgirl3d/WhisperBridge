@@ -6,6 +6,7 @@ Everything is real except the HTTP transport.
 import json
 from urllib.parse import parse_qs
 
+import httpx
 import pytest
 
 from whisperbridge.core.api_manager import get_api_manager
@@ -226,6 +227,27 @@ def test_provider_error_is_reported_in_the_response(provider, mocker, request_te
 
     assert (response.success, response.translated_text) == (False, "")
     assert response.error.error_type == error_type
+
+
+@pytest.mark.parametrize("name", ["google", "deepl"])
+def test_request_is_repeated_after_a_dropped_connection(provider, mocker, name):
+    config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35})
+    get_api_manager().reinitialize()
+    answer = httpx.HTTPTransport.handle_request
+    errors = [httpx.RemoteProtocolError("Server disconnected without sending a response.")]
+
+    def drop_the_first(transport, request):
+        if errors:
+            raise errors.pop()
+        return answer(transport, request)
+
+    mocker.patch.object(httpx.HTTPTransport, "handle_request", drop_the_first)
+    sleep = mocker.patch("time.sleep")
+
+    response = translate("zebra")
+
+    assert response.success and response.translated_text == "giraffe text"
+    assert [pause.args[0] for pause in sleep.call_args_list] == [1]
 
 
 @pytest.mark.parametrize("request_text", [translate, style])

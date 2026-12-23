@@ -63,6 +63,13 @@ PROVIDER_ERRORS = [
     pytest.param(deepl_error(429), APIErrorType.RATE_LIMIT, True, id="deepl-429"),
     pytest.param(deepl_error(503), APIErrorType.SERVER_ERROR, True, id="deepl-503"),
     pytest.param(httpx.ConnectError("[Errno 11001] getaddrinfo failed"), APIErrorType.NETWORK, True, id="httpx-connect"),
+    # Windows describes the error in its own language, so the text does not help
+    pytest.param(httpx.ReadError("[WinError 10054] Удаленный хост принудительно разорвал существующее подключение"),
+                 APIErrorType.NETWORK, True, id="httpx-read"),
+    pytest.param(httpx.RemoteProtocolError("Server disconnected without sending a response."),
+                 APIErrorType.NETWORK, True, id="httpx-disconnected"),
+    # Not "Network error": the user has to see what the proxy wants
+    pytest.param(httpx.ProxyError("407 Proxy Authentication Required"), APIErrorType.AUTHENTICATION, False, id="httpx-proxy"),
     pytest.param(httpx.ReadTimeout("The read operation timed out"), APIErrorType.TIMEOUT, False, id="httpx-read-timeout"),
     pytest.param(ValueError("Model name must be provided"), APIErrorType.UNKNOWN, False, id="value-error"),
 ]
@@ -76,6 +83,10 @@ def test_classify_error_recognizes_provider_errors(error, error_type, retryable)
     assert api_error.error_type == error_type
     assert api_error.message == str(error)
     assert is_retryable(error) is retryable
+
+
+def test_error_without_a_text_is_named_by_its_class():
+    assert classify_error(httpx.ReadError("")).message == "ReadError"
 
 
 class TestRequiresInitializationDecorator:
