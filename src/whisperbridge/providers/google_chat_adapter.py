@@ -108,24 +108,9 @@ class GoogleChatClientAdapter:
             config=config
         )
 
-        # Extract text from new SDK response with safety handling
+        # The same format as OpenAI answers in
         text = self._extract_text(response)
-
-        # Extract usage metadata
-        usage_metadata = getattr(response, "usage_metadata", None)
-        total_tokens = 0
-        if usage_metadata is not None:
-            total_tokens = getattr(usage_metadata, "total_token_count", None) or (
-                getattr(usage_metadata, "input_token_count", 0)
-                + getattr(usage_metadata, "output_token_count", 0)
-            )
-
-        # Create OpenAI-compatible response using SimpleNamespace
-        message = SimpleNamespace(content=text)
-        choice = SimpleNamespace(message=message)
-        usage = SimpleNamespace(total_tokens=int(total_tokens or 0))
-        response = SimpleNamespace(choices=[choice], usage=usage)
-        return response
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
 
     def _create_multimodal(
         self,
@@ -192,24 +177,9 @@ class GoogleChatClientAdapter:
             config=config
         )
 
-        # Extract text from new SDK response with safety handling
+        # The same format as OpenAI answers in
         text = self._extract_text(response)
-
-        # Extract usage metadata
-        usage_metadata = getattr(response, "usage_metadata", None)
-        total_tokens = 0
-        if usage_metadata is not None:
-            total_tokens = getattr(usage_metadata, "total_token_count", None) or (
-                getattr(usage_metadata, "input_token_count", 0)
-                + getattr(usage_metadata, "output_token_count", 0)
-            )
-
-        # Create OpenAI-compatible response using SimpleNamespace
-        message = SimpleNamespace(content=text)
-        choice = SimpleNamespace(message=message)
-        usage = SimpleNamespace(total_tokens=int(total_tokens or 0))
-        response = SimpleNamespace(choices=[choice], usage=usage)
-        return response
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
 
     def _extract_text(self, response: Any) -> str:
         """Extract text from SDK response with safety filter handling."""

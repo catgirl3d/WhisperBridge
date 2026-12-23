@@ -23,14 +23,6 @@ def mock_generate_content_response(mocker):
     """Create a mock response from generate_content."""
     mock_response = mocker.Mock()
     mock_response.text = "Test response text"
-    
-    # Mock usage metadata
-    mock_usage = mocker.Mock()
-    mock_usage.total_token_count = 100
-    mock_usage.input_token_count = 50
-    mock_usage.output_token_count = 50
-    mock_response.usage_metadata = mock_usage
-    
     return mock_response
 
 
@@ -56,7 +48,6 @@ class TestTextOnlyRequests:
         
         # Assertions
         assert response.choices[0].message.content == "Test response text"
-        assert response.usage.total_tokens == 100
     
     def test_text_only_with_thinking_config(self, mocker, fake_google_client, mock_generate_content_response):
         """Test that ThinkingConfig is set for Gemini 3 models."""

@@ -199,7 +199,6 @@ def mock_openai_response(mocker):
     mock_response = mocker.Mock()
     mock_response.choices = [mocker.Mock()]
     mock_response.choices[0].message.content = "Test response"
-    mock_response.usage = mocker.Mock(total_tokens=50)
     return mock_response
 
 
@@ -209,7 +208,6 @@ def mock_deepl_response(mocker):
     mock_response = mocker.Mock()
     mock_response.choices = [mocker.Mock()]
     mock_response.choices[0].message.content = "Translated text"
-    mock_response.usage = mocker.Mock(total_tokens=0)  # DeepL doesn't track tokens
     return mock_response
 
 

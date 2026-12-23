@@ -38,7 +38,6 @@ class TestAPIManagerTokenIntegration:
         # Mock the chat.completions.create method
         mock_response = mocker.Mock()
         mock_response.choices = [mocker.Mock(message=mocker.Mock(content="Test response"))]
-        mock_response.usage = mocker.Mock(total_tokens=100)
         mock_client.chat.completions.create.return_value = mock_response
         
         # Configure the manager
@@ -81,7 +80,6 @@ class TestTranslationRequestTokenIntegration:
         # Mock the chat.completions.create method
         mock_response = mocker.Mock()
         mock_response.choices = [mocker.Mock(message=mocker.Mock(content="Translated text"))]
-        mock_response.usage = mocker.Mock(total_tokens=100)
         mock_client.chat.completions.create.return_value = mock_response
         
         # Configure the manager
@@ -113,7 +111,6 @@ class TestTranslationRequestTokenIntegration:
         """An unconfigured reasoning effort is omitted from the provider request."""
         mock_client = mocker.Mock()
         mock_response = mocker.Mock()
-        mock_response.usage = mocker.Mock(total_tokens=100)
         mock_client.chat.completions.create.return_value = mock_response
         api_manager._providers._clients[APIProvider.OPENAI] = mock_client
         mock_config_service.get_setting.side_effect = lambda key: {
@@ -135,7 +132,6 @@ class TestTranslationRequestTokenIntegration:
         """A configured reasoning effort reaches the provider request unchanged."""
         mock_client = mocker.Mock()
         mock_response = mocker.Mock()
-        mock_response.usage = mocker.Mock(total_tokens=100)
         mock_client.chat.completions.create.return_value = mock_response
         api_manager._providers._clients[APIProvider.OPENAI] = mock_client
         mock_config_service.get_setting.side_effect = lambda key: {
@@ -159,7 +155,6 @@ class TestTranslationRequestTokenIntegration:
         # Mock the chat.completions.create method
         mock_response = mocker.Mock()
         mock_response.choices = [mocker.Mock(message=mocker.Mock(content="Translation result"))]
-        mock_response.usage = mocker.Mock(total_tokens=100)
         mock_client.chat.completions.create.return_value = mock_response
         
         # Configure the manager

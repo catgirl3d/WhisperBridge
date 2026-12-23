@@ -104,17 +104,10 @@ class DeepLClientAdapter:
                 payload = resp.json()
             translations = payload.get("translations") or []
             translated_text = translations[0].get("text", "") if translations else ""
-            return self._mock_response(translated_text)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=translated_text))])
         except Exception as e:
             logger.error(f"DeepL API request failed: {e}")
             raise
-
-    def _mock_response(self, text: str) -> Any:
-        message = SimpleNamespace(content=text)
-        choice = SimpleNamespace(message=message)
-        usage = SimpleNamespace(total_tokens=0)
-        response = SimpleNamespace(choices=[choice], usage=usage)
-        return response
 
     def _list_models(self) -> Any:
         # DeepL has no models; return a single pseudo-model for compatibility
