@@ -175,12 +175,10 @@ class UIService:
     # --- Results of background work -----------------------------------------------
 
     @ui_action
-    def handle_worker_finished(self, original_text: str, translated_text: str, overlay_id: str, error: Optional[APIError] = None):
-        """Show the OCR result. An empty overlay_id means there is none: canceled or crashed."""
-        if overlay_id:
-            self.show_overlay_window(original_text, translated_text, overlay_id, error)
-        elif error:
-            get_notification_service().error(f"Processing error: {error.message}")
+    def handle_worker_finished(self, original_text: str, translated_text: str, error: Optional[APIError] = None):
+        """Show the OCR result. No text and no error means that the recognition was canceled."""
+        if original_text or error:
+            self.show_overlay_window(original_text, translated_text, "ocr", error)
 
     @ui_action
     def handle_copy_translate(self, original_text: str, translated_text: str, error: Optional[APIError] = None):

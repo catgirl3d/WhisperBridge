@@ -100,9 +100,9 @@ class QtApp(QObject, SettingsObserver):
     def _activate_ocr_slot(self):
         self.services.ui_service.activate_ocr()
 
-    @Slot(str, str, str, object)
-    def _handle_worker_finished(self, original_text: str, translated_text: str, overlay_id: str, error=None):
-        self.services.ui_service.handle_worker_finished(original_text, translated_text, overlay_id, error)
+    @Slot(str, str, object)
+    def _handle_worker_finished(self, original_text: str, translated_text: str, error=None):
+        self.services.ui_service.handle_worker_finished(original_text, translated_text, error)
 
     def create_and_run_worker(self, worker: RunnableWorker, on_finished):
         """Centralized creates, configures, and starts a QThread for the worker."""

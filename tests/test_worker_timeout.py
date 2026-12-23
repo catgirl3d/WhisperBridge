@@ -2,6 +2,7 @@
 
 import threading
 import time
+from types import SimpleNamespace
 
 import pyperclip
 import pytest
@@ -522,185 +523,98 @@ class TestCaptureOcrTranslateWorker:
     """Tests for CaptureOcrTranslateWorker."""
 
     @pytest.fixture
-    def mock_services(self, mocker):
-        """Mock OCR, translation, and notification service boundaries."""
-        translation_service = Mock(spec=TranslationService, is_available=True)
-        translation_service.translate_text.return_value = Mock(
-            success=True, translated_text="translated"
-        )
-        notification_service = Mock()
-        recognize_text = mocker.patch(
-            'whisperbridge.ui_qt.workers.recognize_text', return_value=OCRResult("original")
-        )
-        mocker.patch(
-            'whisperbridge.ui_qt.workers.get_translation_service',
-            return_value=translation_service,
-        )
-        mocker.patch(
-            'whisperbridge.ui_qt.workers.get_notification_service',
-            return_value=notification_service,
-        )
-        mocker.patch(
-            'whisperbridge.ui_qt.workers.config_service.get_settings',
-            return_value=Mock(ui_source_language="auto", ui_target_language="uk"),
+    def services(self, mocker):
+        """Real settings; stubs for recognition, translation and notifications."""
+        config_service.update_settings({"ui_source_language": "auto", "ui_target_language": "ua"})
+        translation = Mock(spec=TranslationService)
+        translation.translate_text.return_value = TranslationResponse(success=True, translated_text="translated")
+        return SimpleNamespace(
+            recognize=mocker.patch("whisperbridge.ui_qt.workers.recognize_text", return_value=OCRResult("original")),
+            translation=translation,
+            get_translation=mocker.patch("whisperbridge.ui_qt.workers.get_translation_service", return_value=translation),
+            notifier=mocker.patch("whisperbridge.ui_qt.workers.get_notification_service").return_value,
         )
 
-        yield recognize_text, translation_service, notification_service
-
-    def test_capture_ocr_worker_with_image(self, mock_services):
-        """Test worker processes pre-captured image."""
-        recognize_text, translation_service, _ = mock_services
-        image = Mock()
-
-        worker = CaptureOcrTranslateWorker(image=image)
+    @staticmethod
+    def _result(worker):
+        """Run the worker and return its only result."""
+        spy = QSignalSpy(worker.finished)
         worker.run()
+        assert spy.count() == 1  # at(0) of an empty spy crashes the whole pytest process
+        return spy.at(0)
 
-        recognize_text.assert_called_once_with(image)
-        translation_service.translate_text.assert_called_once_with(
-            "original", ui_source_lang="auto", ui_target_lang="uk"
-        )
+    def test_text_is_recognized_and_translated(self, services):
+        image = object()
 
-    def test_capture_ocr_worker_success_signals(self, qtbot, mock_services):
-        """Test worker emits finished payload for successful OCR path."""
-        _, _, notification_service = mock_services
+        assert self._result(CaptureOcrTranslateWorker(image)) == ["original", "translated", None]
+        services.recognize.assert_called_once_with(image)
+        services.translation.translate_text.assert_called_once_with("original", ui_source_lang="auto", ui_target_lang="ua")
+        services.notifier.info.assert_called_once_with("OCR completed. Translating...")
 
-        worker = CaptureOcrTranslateWorker(image=Mock())
-        finished_spy = QSignalSpy(worker.finished)
-        worker.run()
+    def test_recognition_error_is_passed_on_without_a_translation(self, services):
+        error = APIError(APIErrorType.UNKNOWN, "vision failed")
+        services.recognize.return_value = OCRResult(error=error)
 
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0)[2] == "ocr"
-        notification_service.info.assert_called_once_with(
-            "OCR completed. Translating...", title="WhisperBridge"
-        )
+        assert self._result(CaptureOcrTranslateWorker(object())) == ["", "", error]
+        services.translation.translate_text.assert_not_called()
+        services.notifier.info.assert_not_called()
 
-    def test_capture_ocr_worker_preserves_ocr_failure_contract(self, mock_services):
-        """OCR failures emit the original text/translation/error tuple."""
-        recognize_text, _, _ = mock_services
-        recognize_text.return_value = OCRResult(error=APIError(APIErrorType.UNKNOWN, "vision failed"))
-
-        worker = CaptureOcrTranslateWorker(image=Mock())
-        finished_spy = QSignalSpy(worker.finished)
-        worker.run()
-
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0) == ["", "", "ocr", APIError(APIErrorType.UNKNOWN, "vision failed")]
-
-    def test_failed_translation_keeps_the_recognized_text(self, mock_services):
-        _, translation_service, _ = mock_services
+    def test_failed_translation_keeps_the_recognized_text(self, services):
         error = APIError(APIErrorType.TIMEOUT, "timed out")
-        translation_service.translate_text.return_value = TranslationResponse(success=False, error=error)
+        services.translation.translate_text.return_value = TranslationResponse(success=False, error=error)
 
-        worker = CaptureOcrTranslateWorker(image=Mock())
-        finished_spy = QSignalSpy(worker.finished)
-        worker.run()
+        assert self._result(CaptureOcrTranslateWorker(object())) == ["original", "", error]
 
-        assert finished_spy.at(0) == ["original", "", "ocr", error]
-
-    def test_capture_ocr_worker_reports_unavailable_translation(self, mock_services):
-        """A missing translation service preserves the OCR result and error."""
-        _, translation_service, _ = mock_services
-        translation_service.is_available = False
-
-        worker = CaptureOcrTranslateWorker(image=Mock())
-        finished_spy = QSignalSpy(worker.finished)
-        worker.run()
-
-        assert finished_spy.at(0) == [
-            "original",
-            "",
-            "ocr",
-            APIError(APIErrorType.UNKNOWN, "Translation service not configured"),
-        ]
-        translation_service.translate_text.assert_not_called()
-
-    def test_capture_ocr_worker_cancel(self, mock_services, mocker):
-        """Test worker respects cancel request."""
-        recognize_text, _, _ = mock_services
-        worker = CaptureOcrTranslateWorker(image=Mock())
+    def test_cancel_before_the_start_recognizes_nothing(self, services):
+        worker = CaptureOcrTranslateWorker(object())
         worker.request_cancel()
 
-        finished_spy = QSignalSpy(worker.finished)
-        worker.run()
+        assert self._result(worker) == ["", "", None]
+        services.recognize.assert_not_called()
 
-        recognize_text.assert_not_called()
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0) == ["", "", "", None]
-
-    def test_capture_ocr_worker_requires_image(self):
-        """Worker constructor must reject missing image input."""
-        with pytest.raises(ValueError, match="image is required"):
-            CaptureOcrTranslateWorker(image=None)
-
-    def test_processing_error_preserves_overlay_error_payload(self, mock_services):
-        """Processing failures inside OCR keep the existing overlay error payload."""
-        recognize_text, _, _ = mock_services
-        recognize_text.side_effect = Exception("processing exploded")
-
-        worker = CaptureOcrTranslateWorker(image=Mock())
-        finished_spy = QSignalSpy(worker.finished)
-
-        worker.run()
-
-        assert finished_spy.at(0) == [
-            "Processing error",
-            "",
-            "ocr",
-            APIError(APIErrorType.UNKNOWN, "processing exploded"),
-        ]
-
-    def test_translation_service_crash_emits_infrastructure_error_payload(self, mock_services, mocker):
-        """A failure acquiring the translation service uses the notification-only payload."""
-        get_translation_service_mock = mocker.patch(
-            "whisperbridge.ui_qt.workers.get_translation_service",
-            side_effect=Exception("translation service unavailable"),
-        )
-        worker = CaptureOcrTranslateWorker(image=Mock())
-        finished_spy = QSignalSpy(worker.finished)
-
-        worker.run()
-
-        get_translation_service_mock.assert_called_once_with()
-        assert finished_spy.at(0) == ["", "", "", APIError(APIErrorType.UNKNOWN, "translation service unavailable")]
-
-    def test_cancel_during_recognition_discards_the_result(self, mock_services):
+    def test_cancel_during_recognition_discards_the_result(self, services):
         """The user cancels while the OCR request is on its way: nothing may be translated into a window."""
-        recognize_text, _, _ = mock_services
-        worker = CaptureOcrTranslateWorker(image=Mock())
-        finished_spy = QSignalSpy(worker.finished)
+        worker = CaptureOcrTranslateWorker(object())
 
-        def cancel_while_running(_request):
+        def cancel_while_running(_image):
             worker.request_cancel()
             return OCRResult("late text")
 
-        recognize_text.side_effect = cancel_while_running
-        worker.run()
+        services.recognize.side_effect = cancel_while_running
 
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0) == ["", "", "", None]
+        assert self._result(worker) == ["", "", None]
+        services.translation.translate_text.assert_not_called()
 
-    def test_capture_worker_passes_ui_languages_without_detection_or_swap(self, mock_services, mocker):
-        """The worker passes the UI language selections on and emits both texts."""
-        class Settings:
-            ui_source_language = "auto"
-            ui_target_language = "uk"
+    def test_cancel_during_translation_discards_the_result(self, services):
+        worker = CaptureOcrTranslateWorker(object())
 
-            @property
-            def auto_swap_en_ru(self):
-                raise AssertionError("Worker must not read auto_swap_en_ru")
+        def cancel_while_running(*_args, **_kwargs):
+            worker.request_cancel()
+            return TranslationResponse(success=True, translated_text="late translation")
 
-        _, translation_service, _ = mock_services
-        mocker.patch('whisperbridge.ui_qt.workers.config_service.get_settings', return_value=Settings())
-        worker = CaptureOcrTranslateWorker(image=Mock())
-        finished_spy = QSignalSpy(worker.finished)
+        services.translation.translate_text.side_effect = cancel_while_running
 
-        worker.run()
+        assert self._result(worker) == ["", "", None]
 
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0) == ["original", "translated", "ocr", None]
-        translation_service.translate_text.assert_called_once_with(
-            "original", ui_source_lang="auto", ui_target_lang="uk"
-        )
+    def test_crash_of_the_recognition_is_reported(self, services):
+        services.recognize.side_effect = RuntimeError("processing exploded")
+
+        assert self._result(CaptureOcrTranslateWorker(object())) == [
+            "",
+            "",
+            APIError(APIErrorType.UNKNOWN, "processing exploded"),
+        ]
+
+    @pytest.mark.parametrize("crashing", ["translate_text", "get_translation_service"])
+    def test_crash_of_the_translation_keeps_the_recognized_text(self, services, crashing):
+        failing = services.translation.translate_text if crashing == "translate_text" else services.get_translation
+        failing.side_effect = RuntimeError("translation exploded")
+
+        assert self._result(CaptureOcrTranslateWorker(object())) == [
+            "original",
+            "",
+            APIError(APIErrorType.UNKNOWN, "translation exploded"),
+        ]
 
 
 class TestApiTestWorker:

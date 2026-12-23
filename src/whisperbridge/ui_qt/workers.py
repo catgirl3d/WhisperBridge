@@ -50,14 +50,12 @@ def start_qt_worker(worker: QObject, on_finished=None):
 
 
 class CaptureOcrTranslateWorker(QObject):
-    """Worker for OCR + translation from a pre-captured image."""
+    """Recognizes the text in a screenshot and translates it."""
 
-    finished = Signal(str, str, str, object)  # original, translated, overlay_id, APIError or None
+    finished = Signal(str, str, object)  # recognized text, translation, APIError or None; nothing at all if canceled
 
     def __init__(self, image):
         super().__init__()
-        if image is None:
-            raise ValueError("image is required")
         self.image = image
         self._cancel_requested = False
 
@@ -65,67 +63,27 @@ class CaptureOcrTranslateWorker(QObject):
         self._cancel_requested = True
 
     def run(self):
-        logger.info("CaptureOcrTranslateWorker run started")
-
+        text = translation = ""
+        error = None
         try:
-            if self._cancel_requested:
-                self.finished.emit("", "", "", None)
-                return
+            if not self._cancel_requested:
+                result = recognize_text(self.image)
+                text, error = result.text, result.error
+            if text and not self._cancel_requested:
+                get_notification_service().info("OCR completed. Translating...")
+                settings = config_service.get_settings()
+                response = get_translation_service().translate_text(
+                    text, ui_source_lang=settings.ui_source_language, ui_target_lang=settings.ui_target_language
+                )
+                translation, error = response.translated_text, response.error
+        except Exception as e:  # not expected: both services return their errors
+            logger.exception("Failed to recognize or translate the selected area")
+            error = classify_error(e)
 
-            logger.debug("Processing pre-captured image")
-            translation_service = get_translation_service()
-
-            try:
-                ocr_response = recognize_text(self.image)
-                original_text = ocr_response.text
-                translated_text = ""
-                error = None
-
-                if ocr_response.error:
-                    error = ocr_response.error
-                else:
-                    logger.info("OCR completed, checking translation availability")
-                    get_notification_service().info(
-                        "OCR completed. Translating...",
-                        title="WhisperBridge",
-                    )
-
-                    if not translation_service.is_available:
-                        logger.debug("Translation service not available, skipping translation")
-                        error = APIError(APIErrorType.UNKNOWN, "Translation service not configured")
-                    else:
-                        settings = config_service.get_settings()
-                        source_lang = getattr(settings, "ui_source_language", "auto")
-                        target_lang = getattr(settings, "ui_target_language", "en")
-                        response = translation_service.translate_text(
-                            original_text,
-                            ui_source_lang=source_lang,
-                            ui_target_lang=target_lang,
-                        )
-                        if response.success:
-                            logger.debug("Translation completed successfully")
-                            translated_text = response.translated_text
-                        else:
-                            logger.warning(f"Translation failed: {response.error.message}")
-                            error = response.error
-            except Exception as e:
-                logger.error(f"Error during OCR/translation processing: {e}")
-                original_text = "Processing error"
-                translated_text = ""
-                error = classify_error(e)
-            overlay_id = "ocr"
-
-            if self._cancel_requested:
-                self.finished.emit("", "", "", None)
-                return
-
-            self.finished.emit(original_text, translated_text, overlay_id, error)
-
-            logger.info("CaptureOcrTranslateWorker run completed successfully")
-
-        except Exception as e:
-            logger.exception(f"Error in worker run: {e}")
-            self.finished.emit("", "", "", classify_error(e))
+        if self._cancel_requested:
+            self.finished.emit("", "", None)
+        else:
+            self.finished.emit(text, translation, error)
 
 
 class ApiTestWorker(QObject):

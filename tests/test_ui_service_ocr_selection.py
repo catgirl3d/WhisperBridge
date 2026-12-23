@@ -3,6 +3,7 @@
 import pytest
 from PIL import Image
 from PySide6.QtCore import QRect
+from PySide6.QtWidgets import QMessageBox
 
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services import ui_service
@@ -10,6 +11,7 @@ from whisperbridge.services.config_service import config_service
 from whisperbridge.services.ocr_service import OCRResult
 from whisperbridge.services.screen_capture_service import CaptureResult, ScreenCaptureService
 from whisperbridge.utils.screen_utils import Rectangle
+from whisperbridge.utils.translation_utils import TranslationResponse
 
 DESKTOP = Rectangle(-200, 0, 400, 200)
 SELECTION = QRect(-120, 50, 300, 80)
@@ -97,33 +99,49 @@ def test_switched_off_ocr_says_so_instead_of_starting(ui, capture, mocker, in_bu
     ui.notifier.error.assert_called_once_with(message)
 
 
-@pytest.mark.parametrize(
-    ("error", "shown_window"),
-    [(None, True), ("Error code: 429 - {'error': {'message': 'quota'}}", False)],
-)
-def test_result_of_a_worker_thread_reaches_the_user(ui, qtbot, mocker, error, shown_window):
-    """The worker emits in its own thread, UIService refuses calls from there: QtApp has to bridge them."""
+def _run_ocr_worker(ui, mocker):
+    """Run the OCR worker in its own thread, its result going the way it does in the app."""
     from whisperbridge.ui_qt import workers
     from whisperbridge.ui_qt.app import QtApp
 
     mocker.patch.object(workers, "recognize_text", return_value=OCRResult("hello"))
-    get_translation_service = mocker.patch.object(workers, "get_translation_service")
-    if error:
-        get_translation_service.side_effect = RuntimeError(error)  # braces in the text once killed the error handler itself
-    translate = get_translation_service.return_value.translate_text
-    translate.return_value = mocker.Mock(success=True, translated_text="привет")
     app = QtApp()
     app.services = mocker.Mock(ui_service=ui)
-
     app.create_and_run_worker(workers.CaptureOcrTranslateWorker(image=object()), app._handle_worker_finished)
+    return app
 
-    if shown_window:
-        qtbot.waitUntil(lambda: "ocr" in ui.overlay_windows and ui.overlay_windows["ocr"].isVisible(), timeout=3000)
-        assert ui.overlay_windows["ocr"].view.translated_text.toPlainText() == "привет"
-    else:
-        qtbot.waitUntil(lambda: ui.notifier.error.called, timeout=3000)
-        ui.notifier.error.assert_called_once_with(f"Processing error: {error}")
-        assert ui.overlay_windows == {}
+
+def test_result_of_a_worker_thread_reaches_the_user(ui, qtbot, mocker):
+    """The worker emits in its own thread, UIService refuses calls from there: QtApp has to bridge them."""
+    from whisperbridge.ui_qt import workers
+
+    translate = mocker.patch.object(workers, "get_translation_service").return_value.translate_text
+    translate.return_value = TranslationResponse(success=True, translated_text="привет")
+
+    app = _run_ocr_worker(ui, mocker)
+
+    qtbot.waitUntil(lambda: "ocr" in ui.overlay_windows and ui.overlay_windows["ocr"].isVisible(), timeout=3000)
+    assert ui.overlay_windows["ocr"].view.translated_text.toPlainText() == "привет"
+    qtbot.waitUntil(lambda: not app._worker_threads, timeout=3000)
+
+
+def test_crash_in_a_worker_thread_is_named_in_the_window(ui, qtbot, mocker):
+    from whisperbridge.ui_qt import workers
+
+    config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})  # without a key the window names that instead
+    error = "Error code: 418 - {'error': {'message': 'teapot'}}"  # braces in the text once killed the error handler itself
+    mocker.patch.object(workers, "get_translation_service", side_effect=RuntimeError(error))
+
+    app = _run_ocr_worker(ui, mocker)
+
+    qtbot.waitUntil(lambda: "ocr" in ui.overlay_windows and ui.overlay_windows["ocr"].isVisible(), timeout=3000)
+    window = ui.overlay_windows["ocr"]
+    assert (window.view.original_text.toPlainText(), window.view.translated_text.toPlainText()) == ("hello", "")
+    assert window.view.status_label.text() == "Failed"
+    (box,) = window.findChildren(QMessageBox)
+    assert box.text() == error
+    ui.notifier.error.assert_not_called()
+    box.close()
     qtbot.waitUntil(lambda: not app._worker_threads, timeout=3000)
 
 
@@ -150,13 +168,13 @@ def test_selected_area_is_recognized_and_translated_in_the_window(ui, capture, p
 def test_recognition_error_is_named_in_the_window(ui):
     config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
 
-    ui.handle_worker_finished("", "", "ocr", APIError(APIErrorType.RATE_LIMIT, "slow down"))
+    ui.handle_worker_finished("", "", APIError(APIErrorType.RATE_LIMIT, "slow down"))
 
     assert ui.overlay_windows["ocr"].view.status_label.text() == "Rate limit exceeded"
 
 
 def test_canceled_recognition_shows_nothing(ui):
-    ui.handle_worker_finished("", "", "", None)
+    ui.handle_worker_finished("", "", None)
 
     assert ui.overlay_windows == {}
     ui.notifier.error.assert_not_called()
