@@ -9,11 +9,10 @@ import pytest
 from loguru import logger
 from PIL import Image
 
-from whisperbridge.services import ocr_service as ocr_module
 from whisperbridge.services import translation_service as translation_module
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.hotkey_service import HotkeyService
-from whisperbridge.services.ocr_service import OCRRequest
+from whisperbridge.services.ocr_service import recognize_text
 
 SOURCE = "zebra"  # short: logging the beginning of the text is a leak too
 ANSWER = "giraffe"
@@ -60,9 +59,9 @@ def test_restyled_text_is_not_logged(provider, log):
 def test_recognized_text_and_the_screenshot_are_not_logged(provider, log, answer):
     provider.answer, provider.has_choices = answer, answer is not None
 
-    result = ocr_module.get_ocr_service().process_image(OCRRequest(image=Image.new("RGB", (8, 8))))
+    result = recognize_text(Image.new("RGB", (8, 8)))
 
-    assert (result.text, result.success) == (answer or "", bool(answer))
+    assert (result.text, result.error is None) == (answer or "", bool(answer))
     assert "data:image" in provider.requests[0].body
     _assert_private(log)
     assert any("openai answered in" in line for line in log)
@@ -74,7 +73,7 @@ def test_rejected_request_logs_the_reason_without_the_text(provider, log):
 
     assert not service.translate_text(f"{SOURCE} runs", "en", "ru").success
     assert not service.style_text(f"{SOURCE} runs", "Formal").success
-    assert not ocr_module.get_ocr_service().process_image(OCRRequest(image=Image.new("RGB", (8, 8)))).success
+    assert recognize_text(Image.new("RGB", (8, 8))).error
 
     _assert_private(log)
     assert any("rejected" in line for line in log)

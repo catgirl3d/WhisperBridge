@@ -490,7 +490,7 @@ class TestVisionRequests:
         ]
 
         # Act & Assert
-        with pytest.raises(ValueError, match="does not support vision requests"):
+        with pytest.raises(ValueError, match="DeepL cannot read text in images"):
             initialized_deepl_manager.make_vision_request(
                 messages=messages,
                 model_hint="deepl-translate",

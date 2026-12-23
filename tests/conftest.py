@@ -115,7 +115,6 @@ def provider(monkeypatch):
     `answer` is the content of the reply, `has_choices` whether the reply has choices at all, `status` its HTTP status.
     """
     from whisperbridge.core import api_manager as api_manager_module
-    from whisperbridge.services import ocr_service as ocr_module
     from whisperbridge.services import translation_service as translation_module
     from whisperbridge.services.config_service import config_service
 
@@ -140,7 +139,6 @@ def provider(monkeypatch):
     monkeypatch.setattr(ssl, "create_default_context", _shared_ssl_context)  # 0.5 s for every new client
     monkeypatch.setattr(api_manager_module, "_api_manager", None)
     monkeypatch.setattr(translation_module, "_translation_service", None)
-    monkeypatch.setattr(ocr_module, "_ocr_service", None)
     # No Google key: its client is slow to create, a test that needs it sets one
     config_service.update_settings({
         "api_provider": "openai",

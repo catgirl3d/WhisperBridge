@@ -299,7 +299,7 @@ class APIManager:
 
         # 3. Validate provider supports vision
         if selected_provider not in (APIProvider.OPENAI, APIProvider.GOOGLE):
-            raise ValueError(f"Provider '{selected_provider.value}' does not support vision requests.")
+            raise ValueError(f"{selected_provider.label} cannot read text in images. Choose another provider in the settings.")
 
         # 3.5. Validate input: require at least one image part for vision request
         has_image = False

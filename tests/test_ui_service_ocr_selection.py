@@ -7,6 +7,7 @@ from PySide6.QtCore import QRect
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services import ui_service
 from whisperbridge.services.config_service import config_service
+from whisperbridge.services.ocr_service import OCRResult
 from whisperbridge.services.screen_capture_service import CaptureResult, ScreenCaptureService
 from whisperbridge.utils.screen_utils import Rectangle
 
@@ -105,11 +106,11 @@ def test_result_of_a_worker_thread_reaches_the_user(ui, qtbot, mocker, error, sh
     from whisperbridge.ui_qt import workers
     from whisperbridge.ui_qt.app import QtApp
 
-    ocr = mocker.patch.object(workers, "get_ocr_service")
+    mocker.patch.object(workers, "recognize_text", return_value=OCRResult("hello"))
+    get_translation_service = mocker.patch.object(workers, "get_translation_service")
     if error:
-        ocr.side_effect = RuntimeError(error)  # braces in the text once killed the error handler itself
-    ocr.return_value.process_image.return_value = mocker.Mock(text="hello", success=True)
-    translate = mocker.patch.object(workers, "get_translation_service").return_value.translate_text
+        get_translation_service.side_effect = RuntimeError(error)  # braces in the text once killed the error handler itself
+    translate = get_translation_service.return_value.translate_text
     translate.return_value = mocker.Mock(success=True, translated_text="привет")
     app = QtApp()
     app.services = mocker.Mock(ui_service=ui)
@@ -124,6 +125,26 @@ def test_result_of_a_worker_thread_reaches_the_user(ui, qtbot, mocker, error, sh
         ui.notifier.error.assert_called_once_with(f"Processing error: {error}")
         assert ui.overlay_windows == {}
     qtbot.waitUntil(lambda: not app._worker_threads, timeout=3000)
+
+
+def test_selected_area_is_recognized_and_translated_in_the_window(ui, capture, provider, qtbot, mocker):
+    """The whole way with real workers and services: only the screen and the network are fake."""
+    from whisperbridge.ui_qt.app import QtApp
+
+    ui.app = QtApp()
+    ui.app.services = mocker.Mock(ui_service=ui)
+
+    ui.activate_ocr()
+    ui.selection_overlay.selectionCompleted.emit(SELECTION)
+
+    qtbot.waitUntil(lambda: "ocr" in ui.overlay_windows and ui.overlay_windows["ocr"].isVisible(), timeout=5000)
+    view = ui.overlay_windows["ocr"].view
+    assert (view.original_text.toPlainText(), view.translated_text.toPlainText()) == ("giraffe text", "giraffe text")
+    assert view.status_label.text() == "Completed"
+    recognition, translation = provider.requests
+    assert "data:image/jpeg" in recognition.body
+    assert "Text to translate:\\ngiraffe text" in translation.body
+    qtbot.waitUntil(lambda: not ui.app._worker_threads, timeout=3000)
 
 
 def test_recognition_error_is_named_in_the_window(ui):

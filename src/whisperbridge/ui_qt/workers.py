@@ -14,7 +14,7 @@ from ..core.api_manager.errors import APIError, APIErrorType, classify_error
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import config_service
 from ..services.notification_service import get_notification_service
-from ..services.ocr_service import OCRRequest, get_ocr_service
+from ..services.ocr_service import recognize_text
 from ..services.translation_service import get_translation_service
 from ..providers.deepl_adapter import DeepLClientAdapter
 from ..core.config import get_deepl_identifier
@@ -73,18 +73,15 @@ class CaptureOcrTranslateWorker(QObject):
                 return
 
             logger.debug("Processing pre-captured image")
-            ocr_service = get_ocr_service()
             translation_service = get_translation_service()
 
             try:
-                ocr_response = ocr_service.process_image(
-                    OCRRequest(image=self.image)
-                )
+                ocr_response = recognize_text(self.image)
                 original_text = ocr_response.text
                 translated_text = ""
                 error = None
 
-                if not ocr_response.success:
+                if ocr_response.error:
                     error = ocr_response.error
                 else:
                     logger.info("OCR completed, checking translation availability")
