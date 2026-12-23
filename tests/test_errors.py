@@ -49,7 +49,7 @@ PROVIDER_ERRORS = [
                  APIErrorType.RATE_LIMIT, True, id="openai-rate-limit"),
     pytest.param(openai_error(openai.RateLimitError, 429, "You exceeded your current quota"),
                  APIErrorType.QUOTA_EXCEEDED, False, id="openai-quota"),
-    pytest.param(openai.APITimeoutError(request=REQUEST), APIErrorType.TIMEOUT, True, id="openai-timeout"),
+    pytest.param(openai.APITimeoutError(request=REQUEST), APIErrorType.TIMEOUT, False, id="openai-timeout"),
     pytest.param(openai.APIConnectionError(request=REQUEST), APIErrorType.NETWORK, True, id="openai-connection"),
     pytest.param(openai_error(openai.InternalServerError, 503, "Overloaded"),
                  APIErrorType.SERVER_ERROR, True, id="openai-503"),
@@ -63,7 +63,7 @@ PROVIDER_ERRORS = [
     pytest.param(deepl_error(429), APIErrorType.RATE_LIMIT, True, id="deepl-429"),
     pytest.param(deepl_error(503), APIErrorType.SERVER_ERROR, True, id="deepl-503"),
     pytest.param(httpx.ConnectError("[Errno 11001] getaddrinfo failed"), APIErrorType.NETWORK, True, id="httpx-connect"),
-    pytest.param(httpx.ReadTimeout("The read operation timed out"), APIErrorType.TIMEOUT, True, id="httpx-read-timeout"),
+    pytest.param(httpx.ReadTimeout("The read operation timed out"), APIErrorType.TIMEOUT, False, id="httpx-read-timeout"),
     pytest.param(ValueError("Model name must be provided"), APIErrorType.UNKNOWN, False, id="value-error"),
 ]
 

@@ -10,6 +10,8 @@ This module tests API manager integration functionality including:
 - Shutdown
 """
 
+import httpx
+import openai
 import pytest
 
 from whisperbridge.core.config import Settings
@@ -307,6 +309,41 @@ class TestMakeRequestSync:
 
         # Should only be called once (no retry for auth errors)
         assert mock_client.chat.completions.create.call_count == 1
+
+    @pytest.mark.parametrize(
+        ("failure", "expected_error", "expected_requests"),
+        [
+            pytest.param("server-error", openai.InternalServerError, 3, id="server-error-retried"),
+            pytest.param("timeout", openai.APITimeoutError, 1, id="timeout-not-retried"),
+        ],
+    )
+    def test_make_request_sync_retries_are_not_multiplied_by_the_real_openai_client(
+        self, api_manager, mock_config_service, mocker, failure, expected_error, expected_requests
+    ):
+        """Only make_request_sync retries; the OpenAI client underneath must not repeat the request."""
+        mock_config_service.get_setting.side_effect = lambda key: {
+            "openai_api_key": "sk-" + "a" * 48,
+            "api_provider": "openai",
+            "api_timeout": 30,
+        }.get(key)
+
+        def send(transport, request):
+            if failure == "timeout":
+                raise httpx.ReadTimeout("The read operation timed out", request=request)
+            return httpx.Response(500, json={"error": {"message": "boom"}}, request=request)
+
+        send_request = mocker.patch.object(httpx.HTTPTransport, "handle_request", autospec=True, side_effect=send)
+        mocker.patch("time.sleep")
+        api_manager.initialize()
+
+        with pytest.raises(expected_error):
+            api_manager.make_request_sync(
+                APIProvider.OPENAI,
+                model="gpt-5.4-mini",
+                messages=[{"role": "user", "content": "Hello"}],
+            )
+
+        assert send_request.call_count == expected_requests
 
 
 class TestTranslationRequests:

@@ -94,11 +94,10 @@ def classify_error(error: Exception) -> APIError:
 
 
 def is_retryable(error: Exception) -> bool:
-    """Whether the same request may succeed a little later."""
+    """Whether to repeat the request. Not after a timeout: the user has already waited long enough."""
     return classify_error(error).error_type in (
         APIErrorType.RATE_LIMIT,
         APIErrorType.NETWORK,
-        APIErrorType.TIMEOUT,
         APIErrorType.SERVER_ERROR,
     )
 

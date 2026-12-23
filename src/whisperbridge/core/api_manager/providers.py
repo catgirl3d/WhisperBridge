@@ -104,7 +104,8 @@ class ProviderRegistry:
             provider=APIProvider.OPENAI,
             config_key_name="openai_api_key",
             key_prefix="sk-",
-            client_factory=lambda key, timeout: openai.OpenAI(api_key=key, timeout=timeout),
+            # make_request_sync does the retries
+            client_factory=lambda key, timeout: openai.OpenAI(api_key=key, timeout=timeout, max_retries=0),
             provider_name="OpenAI",
         )
 
