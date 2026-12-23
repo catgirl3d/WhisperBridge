@@ -1,16 +1,14 @@
 """Observable presentation contract for the translator view component."""
 
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
-pytest.importorskip("PySide6")
-
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QColor, QMouseEvent, QPalette
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QVBoxLayout
+from PySide6.QtWidgets import QApplication, QVBoxLayout
 
+from whisperbridge.services.config_service import config_service
 from whisperbridge.ui_qt.translator_view import TranslatorView
 from whisperbridge.utils.language_utils import Language
 
@@ -125,46 +123,222 @@ def test_status_disabled_restore_and_provider_transitions(view):
     assert view.provider_badge.property("provider") == "openai"
 
 
-def test_overlay_content_has_only_view_and_top_controls_are_external(qapp, qtbot, mocker):
+@pytest.fixture
+def overlay(qtbot):
     from whisperbridge.ui_qt.overlay_window import OverlayWindow
 
-    settings = SimpleNamespace(
-        text_styles=[], ui_source_language="en", ui_target_language="en",
-        compact_view=False, overlay_side_buttons_autohide=False,
-        translator_font_size=16, auto_swap_en_ru=True,
-    )
-    mocker.patch("whisperbridge.ui_qt.overlay_window.config_service.get_settings", return_value=settings)
-    mocker.patch("whisperbridge.ui_qt.overlay_window.config_service.get_setting", return_value=None)
-    window = OverlayWindow()
+    window = OverlayWindow(Mock())
     qtbot.addWidget(window)
-    assert window.content_layout.count() == 1
-    assert window.content_layout.itemAt(0).widget() is window.view
-    assert window.view.parentWidget() is window
-    assert window.close_btn_top.parentWidget() is window
-    assert window.collapse_btn_top.parentWidget() is window
+    return window
 
 
-def test_overlay_language_swap_uses_view_controls_and_persists(qapp, qtbot, mocker):
+def test_overlay_content_has_only_view_and_top_controls_are_external(overlay):
+    assert overlay.content_layout.count() == 1
+    assert overlay.content_layout.itemAt(0).widget() is overlay.view
+    assert overlay.view.parentWidget() is overlay
+    assert overlay.close_btn_top.parentWidget() is overlay
+    assert overlay.collapse_btn_top.parentWidget() is overlay
+    assert overlay._title_label.text() == "Translator"
+
+
+def _languages(window):
+    return window.view.source_combo.currentData(), window.view.target_combo.currentData()
+
+
+def test_language_swap_is_saved_and_shown_in_every_overlay(overlay, qtbot):
+    """The windows for OCR, copy-translate and typing share one language choice."""
     from whisperbridge.ui_qt.overlay_window import OverlayWindow
 
-    settings = SimpleNamespace(
-        text_styles=[], ui_source_language="en", ui_target_language="ru",
-        compact_view=False, overlay_side_buttons_autohide=False,
-        translator_font_size=16, auto_swap_en_ru=True,
-    )
-    mocker.patch("whisperbridge.ui_qt.overlay_window.config_service.get_settings", return_value=settings)
-    mocker.patch("whisperbridge.ui_qt.overlay_window.config_service.get_setting", return_value=None)
-    persist = mocker.patch(
-        "whisperbridge.ui_qt.overlay_window.config_service.update_settings",
-        return_value=True,
-    )
-    window = OverlayWindow()
-    qtbot.addWidget(window)
+    other = OverlayWindow(Mock())
+    qtbot.addWidget(other)
+    config_service.update_settings({"ui_source_language": "en", "ui_target_language": "ru"})
+    assert _languages(overlay) == _languages(other) == ("en", "ru")
 
-    assert window.view.source_combo.currentData() == "en"
-    assert window.view.target_combo.currentData() == "ru"
-    window._perform_language_swap()
+    overlay.view.swap_btn.click()
 
-    assert window.view.source_combo.currentData() == "ru"
-    assert window.view.target_combo.currentData() == "en"
-    persist.assert_called_once_with({"ui_source_language": "ru", "ui_target_language": "en"})
+    settings = config_service.get_settings()
+    assert (settings.ui_source_language, settings.ui_target_language) == ("ru", "en")
+    assert _languages(overlay) == _languages(other) == ("ru", "en")
+
+
+def test_language_choice_returns_to_the_saved_one_when_saving_fails(overlay, mocker):
+    config_service.update_settings({"ui_source_language": "en", "ui_target_language": "ru"})
+    mocker.patch.object(config_service, "_write_file", side_effect=OSError("disk full"))
+
+    overlay.view.target_combo.setCurrentIndex(overlay.view.target_combo.findData("de"))
+
+    assert _languages(overlay) == ("en", "ru")
+
+
+@pytest.mark.parametrize(
+    ("provider", "key", "message"),
+    [("openai", None, "OpenAI API key is not configured"), ("deepl", "short", "DeepL API key format is invalid")],
+)
+def test_opened_overlay_says_what_is_wrong_with_the_api_key(overlay, provider, key, message):
+    config_service.update_settings({"api_provider": provider, f"{provider}_api_key": key})
+
+    overlay.show_overlay()
+
+    assert overlay.view.status_label.text() == message
+    assert overlay.view.translate_btn.property("logically_disabled") is True
+
+    config_service.update_settings({"api_provider": "openai", "openai_api_key": "sk-" + "a" * 48})
+    assert overlay.view.status_label.text() == ""
+    assert overlay.view.translate_btn.property("logically_disabled") is False
+
+
+def test_window_and_its_minibar_are_never_visible_together(overlay):
+    overlay.show_overlay()
+    overlay.collapse_to_minibar()
+    minibar = overlay._minibar
+    assert (overlay.isVisible(), minibar.isVisible()) == (False, True)
+    assert minibar.title_label.text() == "Translator"
+
+    overlay.show_overlay()
+    assert (overlay.isVisible(), minibar.isVisible()) == (True, False)
+
+    overlay.collapse_to_minibar()
+    minibar.move(300, 200)
+    minibar.expand_btn.click()
+    assert (overlay.isVisible(), minibar.isVisible()) == (True, False)
+    assert (overlay.x() + overlay.width(), overlay.y()) == (300 + minibar.width(), 200)
+
+    overlay.collapse_to_minibar()
+    minibar.close_btn.click()
+    assert (overlay.isVisible(), minibar.isVisible()) == (False, False)
+
+
+def test_escape_in_the_text_field_hides_the_window(overlay, qtbot):
+    overlay.show_overlay()
+
+    qtbot.keyClick(overlay.view.original_text, Qt.Key.Key_Escape)
+
+    assert not overlay.isVisible()
+
+
+def test_copy_and_clear_buttons_work_on_their_own_field(overlay, mocker):
+    copy = mocker.patch("whisperbridge.ui_qt.overlay_window.pyperclip.copy")
+    view = overlay.view
+    overlay.show_overlay("hello", "привет")
+
+    view.copy_original_btn.click()
+    view.copy_translated_btn.click()
+    assert copy.call_args_list == [mocker.call("hello"), mocker.call("привет")]
+
+    view.clear_original_btn.click()
+    assert (view.original_text.toPlainText(), view.translated_text.toPlainText()) == ("", "привет")
+    view.clear_translated_btn.click()
+    assert view.translated_text.toPlainText() == ""
+
+
+def test_provider_menu_switches_the_provider(overlay):
+    (deepl,) = [action for action in overlay.view.provider_badge.menu().actions() if action.text() == "DeepL"]
+
+    deepl.trigger()
+
+    assert config_service.get_settings().api_provider == "deepl"
+    assert overlay.view.provider_badge.text() == "DeepL"
+
+
+def test_auto_swap_checkbox_is_saved_and_reveals_the_languages(overlay):
+    config_service.update_settings({"auto_swap_en_ru": True})
+    overlay.show_overlay()
+    assert not overlay.view.source_combo.isVisible()
+
+    overlay.view.auto_swap_checkbox.click()
+
+    assert config_service.get_settings().auto_swap_en_ru is False
+    assert overlay.view.source_combo.isVisible()
+
+
+def test_language_of_the_typed_text_is_shown(overlay):
+    overlay.view.original_text.setPlainText("Привет, как твои дела сегодня?")
+    assert overlay.view.detected_lang_label.text() == "Language: Russian"
+
+    overlay.view.original_text.clear()
+    assert overlay.view.detected_lang_label.text() == "Language: —"
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        ("You exceeded your current quota", "Quota exceeded"),
+        ("Error code: 429 - slow down", "Rate limit exceeded"),
+        ("Request timeout", "Request timed out"),
+        ("Connection refused", "Network error"),
+        ("Internal server error", "Server error"),
+        ("Error code: 503", "Service unavailable"),
+        ("something odd", "Failed"),
+    ],
+)
+def test_api_error_is_shown_as_a_short_status(overlay, error, status):
+    config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
+
+    overlay.show_overlay("hello", "", error_message=error)
+
+    assert overlay.view.status_label.text() == status
+
+
+def _mouse(window, kind, position, button=Qt.MouseButton.LeftButton):
+    """Send a mouse event with the button held; position is in screen coordinates."""
+    event = QMouseEvent(kind, window.mapFromGlobal(position), position, button, button, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(window, event)
+
+
+def _drag(window, start, by):
+    start = window.mapToGlobal(start)
+    _mouse(window, QEvent.Type.MouseButtonPress, start)
+    _mouse(window, QEvent.Type.MouseMove, start + by)
+    _mouse(window, QEvent.Type.MouseButtonRelease, start + by)
+
+
+def test_window_can_be_dragged_resized_and_opens_where_it_was_closed(overlay, qtbot):
+    from whisperbridge.ui_qt.overlay_window import OverlayWindow
+
+    overlay.show_overlay()
+    overlay.setGeometry(100, 80, 700, 600)
+
+    _drag(overlay, QPoint(200, 15), QPoint(30, 20))
+    assert overlay.geometry().getRect() == (130, 100, 700, 600)
+
+    _drag(overlay, QPoint(699, 599), QPoint(40, 10))
+    assert overlay.geometry().getRect() == (130, 100, 740, 610)
+
+    _drag(overlay, QPoint(0, 300), QPoint(-25, 0))
+    assert overlay.geometry().getRect() == (105, 100, 765, 610)
+
+    overlay.dismiss()
+    reopened = OverlayWindow(Mock())
+    qtbot.addWidget(reopened)
+    assert reopened.geometry().getRect() == (105, 100, 765, 610)
+
+
+def test_minibar_can_be_dragged_and_expands_on_double_click(overlay, qtbot):
+    overlay.show_overlay()
+    overlay.collapse_to_minibar()
+    minibar = overlay._minibar
+    before = minibar.pos()
+
+    _drag(minibar, QPoint(20, 10), QPoint(-15, 25))
+    assert minibar.pos() == before + QPoint(-15, 25)
+
+    qtbot.mouseDClick(minibar, Qt.MouseButton.LeftButton, pos=QPoint(20, 10))
+    assert (overlay.isVisible(), minibar.isVisible()) == (True, False)
+
+
+def test_reader_font_buttons_stay_within_limits(qtbot):
+    from whisperbridge.ui_qt.reader_window import ReaderWindow
+
+    reader = ReaderWindow()
+    qtbot.addWidget(reader)
+
+    reader.increase_font_btn.click()
+    assert reader.text_display.font().pointSize() == 16
+
+    for _ in range(20):
+        reader.increase_font_btn.click()
+    assert reader.text_display.font().pointSize() == 32
+
+    for _ in range(20):
+        reader.decrease_font_btn.click()
+    assert reader.text_display.font().pointSize() == 8

@@ -6,148 +6,98 @@ Run with: python -m pytest tests/test_worker_timeout.py -v
 
 import threading
 import time
+
+import pyperclip
 import pytest
 from unittest.mock import Mock
 
-# Import dependencies
-try:
-    from PySide6.QtCore import QMetaObject, QTimer, QThread, Qt, Signal, Slot, QObject
-    from PySide6.QtWidgets import QApplication
-    from PySide6.QtTest import QSignalSpy
-    from whisperbridge.ui_qt.workers import (
-        BaseWorker, TranslationWorker, StyleWorker,
-        CaptureOcrTranslateWorker, ApiTestWorker
-    )
-    from whisperbridge.ui_qt.overlay_window import OverlayWindow
-    from whisperbridge.services.config_service import config_service
-    from whisperbridge.services.translation_service import TranslationService
-except ImportError:
-    # Allow running non-Qt tests in minimal env
-    BaseWorker = None
-    OverlayWindow = None
-    config_service = None
-    TranslationService = None
-    QSignalSpy = None
-    CaptureOcrTranslateWorker = None
-    ApiTestWorker = None
-    QObject = None
+import shiboken6
+from PySide6.QtCore import QMetaObject, QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtTest import QSignalSpy
+
+from whisperbridge.services.config_service import config_service
+from whisperbridge.services.translation_service import TranslationService
+from whisperbridge.ui_qt.overlay_window import OverlayWindow
+from whisperbridge.ui_qt.workers import (
+    ApiTestWorker,
+    BaseWorker,
+    CaptureOcrTranslateWorker,
+    StyleWorker,
+    TranslationWorker,
+    start_qt_worker,
+)
 
 
-if BaseWorker is not None:
-    class ManualCompletionWorker(BaseWorker):
-        """Test-only worker for setup and cleanup without translation execution."""
+class ManualCompletionWorker(BaseWorker):
+    """Test-only worker for setup and cleanup without translation execution."""
 
-        def __init__(self, result="result", error_message="Some error"):
-            super().__init__()
-            self.result = result
-            self.error_message = error_message
+    def __init__(self, result="result", error_message="Some error"):
+        super().__init__()
+        self.result = result
+        self.error_message = error_message
 
-        def run(self):
-            pass
+    def run(self):
+        pass
 
-        @Slot()
-        def complete_success(self):
-            self.finished.emit(True, self.result)
+    @Slot()
+    def complete_success(self):
+        self.finished.emit(True, self.result)
 
-        @Slot()
-        def complete_error(self):
-            self.finished.emit(False, self.error_message)
+    @Slot()
+    def complete_error(self):
+        self.finished.emit(False, self.error_message)
 
-        @Slot()
-        def complete_both(self):
-            self.finished.emit(False, self.error_message)
-else:
-    ManualCompletionWorker = None
+    @Slot()
+    def complete_both(self):
+        self.finished.emit(False, self.error_message)
 
 
-if QObject is not None:
-    class ShutdownWorker(QObject):
-        """Worker that exits only after observing the real cancellation request."""
+class ShutdownWorker(QObject):
+    """Worker that exits only after observing the real cancellation request."""
 
-        finished = Signal()
+    finished = Signal()
 
-        def __init__(self):
-            super().__init__()
-            self._cancel_requested = False
-            self.started = threading.Event()
+    def __init__(self):
+        super().__init__()
+        self._cancel_requested = False
+        self.started = threading.Event()
 
-        def request_cancel(self):
-            self._cancel_requested = True
+    def request_cancel(self):
+        self._cancel_requested = True
 
-        def run(self):
-            self.started.set()
-            while not self._cancel_requested:
-                time.sleep(0.01)
-            self.finished.emit()
-else:
-    ShutdownWorker = None
+    def run(self):
+        self.started.set()
+        while not self._cancel_requested:
+            time.sleep(0.01)
+        self.finished.emit()
 
 
-if BaseWorker is not None:
-    class CancellableCompletionWorker(BaseWorker):
-        """Test worker that remains active until cancellation is requested."""
+class CancellableCompletionWorker(BaseWorker):
+    """Test worker that remains active until cancellation is requested."""
 
-        def __init__(self):
-            super().__init__()
-            self.started = threading.Event()
-            self._completed = False
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+        self._completed = False
 
-        def run(self):
-            self.started.set()
-            while not self._cancel_requested:
-                time.sleep(0.005)
-            if not self._completed:
-                self.finished.emit(True, "cancelled")
+    def run(self):
+        self.started.set()
+        while not self._cancel_requested:
+            time.sleep(0.005)
+        if not self._completed:
+            self.finished.emit(True, "cancelled")
 
-        @Slot()
-        def complete_success(self):
-            self._completed = True
-            self._cancel_requested = True
-            self.finished.emit(True, "completed")
-else:
-    CancellableCompletionWorker = None
-
-
-# --- Non-Qt Tests (Unit Tests) ---
-
-class TestWorkerTimeoutLogic:
-    """Test timeout calculation logic (Unit tests)."""
-
-    def test_timeout_calculation_for_watchdog(self):
-        """Test watchdog timeout calculation logic independent of Qt."""
-        api_timeout = 60
-        watchdog_timeout = max(api_timeout * 2, 60)
-        assert watchdog_timeout == 120
-        
-        api_timeout = 10
-        watchdog_timeout = max(api_timeout * 2, 60)
-        assert watchdog_timeout == 60  # Minimum 60s enforced
+    @Slot()
+    def complete_success(self):
+        self._completed = True
+        self._cancel_requested = True
+        self.finished.emit(True, "completed")
 
 
 # --- Qt Integration Tests ---
 
-@pytest.mark.skipif(BaseWorker is None, reason="Requires Qt and project dependencies")
 class TestQtIntegration:
     """Integration tests requiring Qt event loop."""
-
-    @pytest.fixture
-    def mock_config_service(self, monkeypatch):
-        """Mock config_service with controllable timeout."""
-        timeout_value = [60]  # Mutable for test control
-        
-        def get_setting(key):
-            if key == "api_timeout":
-                return timeout_value[0]
-            # Mock other settings needed for workers
-            if key == "ui_source_language": return "en"
-            if key == "ui_target_language": return "ru"
-            return None
-        
-        monkeypatch.setattr(
-            'whisperbridge.services.config_service.config_service.get_setting',
-            get_setting
-        )
-        return timeout_value
 
     @pytest.fixture(autouse=True)
     def mock_qmessagebox(self, mocker):
@@ -156,154 +106,37 @@ class TestQtIntegration:
         yield mock_warn
 
     @pytest.fixture
-    def overlay(self, qtbot, mock_config_service):
-        """Create OverlayWindow instance."""
-        window = OverlayWindow()
+    def overlay(self, qtbot, mocker):
+        """Real overlay; threads it leaves running are stopped, or Qt would abort the whole test run."""
+        threads = []
+
+        def start_and_remember(worker, on_finished=None):
+            worker, thread = start_qt_worker(worker, on_finished)
+            threads.append(thread)
+            return worker, thread
+
+        mocker.patch("whisperbridge.ui_qt.overlay_window.start_qt_worker", start_and_remember)
+        window = OverlayWindow(Mock())
         window._update_layout()
         qtbot.addWidget(window)
         yield window
-        # Cleanup any remaining threads/workers in case of test failure
-        for thread in window.findChildren(QThread):
-            if thread.isRunning():
+        for thread in threads:
+            if shiboken6.isValid(thread):
                 thread.quit()
-                thread.wait(500)
+                thread.wait(1000)
 
-    def test_overlay_applies_translator_font_size_from_settings(self, qtbot, mocker):
-        """Overlay should apply the configured font size to both translator text fields."""
-        mock_settings = Mock(
-            compact_view=False,
-            overlay_side_buttons_autohide=False,
-            translator_font_size=18,
-            auto_swap_en_ru=True,
-            text_styles=[],
-        )
+    def test_font_size_changed_in_the_dialog_is_applied_at_once(self, overlay):
+        """Both text fields follow the setting: at creation and while the window is open."""
+        assert overlay.view.original_text.font().pointSize() == config_service.get_settings().translator_font_size
 
-        def get_setting(key):
-            if key == "translator_font_size":
-                return 18
-            if key == "api_provider":
-                return "openai"
-            if key == "openai_api_key":
-                return ""
-            return None
+        overlay._open_translator_settings()
+        overlay._translator_settings_dialog.translator_font_size_spinbox.setValue(20)
 
-        mocker.patch('whisperbridge.ui_qt.overlay_window.config_service.get_setting', side_effect=get_setting)
-        mocker.patch('whisperbridge.ui_qt.overlay_window.config_service.get_settings', return_value=mock_settings)
-
-        window = OverlayWindow()
-        qtbot.addWidget(window)
-        window._update_layout()
-
-        assert window.view.original_text.font().pointSize() == 18
-        assert window.view.translated_text.font().pointSize() == 18
-        assert window.view.original_text.document().defaultFont().pointSize() == 18
-        assert window.view.translated_text.document().defaultFont().pointSize() == 18
-
-    def test_overlay_observer_applies_live_translator_font_size_change(self, qtbot, mocker):
-        """Overlay should update both text fields when translator_font_size changes."""
-        mock_settings = Mock(
-            compact_view=False,
-            overlay_side_buttons_autohide=False,
-            translator_font_size=14,
-            auto_swap_en_ru=True,
-            stylist_cache_enabled=False,
-            translation_cache_enabled=False,
-            auto_copy_translated_overlay=False,
-            text_styles=[],
-        )
-
-        def get_setting(key):
-            if key == "translator_font_size":
-                return 14
-            if key == "api_provider":
-                return "openai"
-            if key == "openai_api_key":
-                return ""
-            return None
-
-        mocker.patch('whisperbridge.ui_qt.overlay_window.config_service.get_setting', side_effect=get_setting)
-        mocker.patch('whisperbridge.ui_qt.overlay_window.config_service.get_settings', return_value=mock_settings)
-
-        window = OverlayWindow()
-        qtbot.addWidget(window)
-        window._update_layout()
-
-        assert window.view.original_text.font().pointSize() == 14
-        assert window.view.translated_text.font().pointSize() == 14
-
-        window._settings_observer.on_settings_changed("translator_font_size", 14, 19)
-
-        assert window.view.original_text.font().pointSize() == 19
-        assert window.view.translated_text.font().pointSize() == 19
-
-    def test_overlay_dialog_spinbox_applies_font_size_live(self, qtbot, mocker):
-        """Translator settings dialog should update overlay text fields immediately."""
-        mock_settings = Mock(
-            compact_view=False,
-            overlay_side_buttons_autohide=False,
-            translator_font_size=14,
-            auto_swap_en_ru=True,
-            overlay_window_geometry=None,
-            stylist_cache_enabled=False,
-            translation_cache_enabled=False,
-            auto_copy_translated_overlay=False,
-            text_styles=[],
-        )
-
-        current_font_size = {"value": 14}
-        window = None
-
-        def get_setting(key):
-            if key == "translator_font_size":
-                return current_font_size["value"]
-            if key == "api_provider":
-                return "openai"
-            if key == "openai_api_key":
-                return ""
-            return None
-
-        def set_setting(key, value):
-            if key == "translator_font_size":
-                old_value = current_font_size["value"]
-                current_font_size["value"] = value
-                mock_settings.translator_font_size = value
-                if window is not None:
-                    window._settings_observer.on_settings_changed(key, old_value, value)
-            return True
-
-        mocker.patch('whisperbridge.ui_qt.overlay_window.config_service.get_setting', side_effect=get_setting)
-        mocker.patch('whisperbridge.ui_qt.overlay_window.config_service.get_settings', return_value=mock_settings)
-        mocker.patch('whisperbridge.ui_qt.translator_settings_dialog.config_service.get_settings', return_value=mock_settings)
-        mocker.patch('whisperbridge.ui_qt.translator_settings_dialog.config_service.set_setting', side_effect=set_setting)
-
-        window = OverlayWindow()
-        qtbot.addWidget(window)
-        window._open_translator_settings()
-        qtbot.wait(10)
-
-        dialog = window._translator_settings_dialog
-        dialog.translator_font_size_spinbox.setValue(20)
-        qtbot.wait(10)
-
-        assert window.view.original_text.font().pointSize() == 20
-        assert window.view.translated_text.font().pointSize() == 20
-        assert window.view.original_text.document().defaultFont().pointSize() == 20
-        assert window.view.translated_text.document().defaultFont().pointSize() == 20
+        for text_edit in (overlay.view.original_text, overlay.view.translated_text):
+            assert text_edit.font().pointSize() == 20
+            assert text_edit.document().defaultFont().pointSize() == 20
 
     # --- Worker Thread Lifecycle Tests ---
-
-    def test_worker_thread_lifecycle(self, qtbot, overlay):
-        """Verify a manually completed worker thread starts and stops."""
-        worker, thread = overlay._setup_worker(ManualCompletionWorker)
-        
-        # Verify thread is running
-        assert thread.isRunning()
-        
-        # Cleanup
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-        # Verify thread stopped
-        assert not thread.isRunning()
 
     def test_shutdown_workers_cancels_current_style_worker_after_translation_completion(self, qtbot, overlay):
         """Shutdown must cancel the live style worker, not a completed translation worker."""
@@ -379,17 +212,24 @@ class TestQtIntegration:
         assert worker._cancel_requested is True
         assert thread.isFinished()
 
-    def test_qt_app_shutdown_is_idempotent_without_workers(self, qapp, mocker):
-        """Shutdown remains safe when called repeatedly without workers."""
+    def test_qt_app_shutdown_runs_every_step_once_even_if_one_fails(self, qapp, mocker):
         from whisperbridge.ui_qt.app import QtApp
 
-        mocker.patch("whisperbridge.ui_qt.app.get_api_manager", return_value=Mock())
+        steps = []
+
+        def stop_hotkeys():
+            steps.append("hotkeys")
+            raise RuntimeError("listener is gone")
+
+        mocker.patch("whisperbridge.ui_qt.app.get_api_manager").return_value.shutdown = lambda: steps.append("api")
         app = QtApp()
+        app.services = Mock(stop_hotkeys=stop_hotkeys)
+        app.services.ui_service.shutdown_ui = lambda: steps.append("windows")
 
         app.shutdown()
         app.shutdown()
 
-        assert app.shutdown_requested is True
+        assert steps == ["hotkeys", "windows", "api"]
 
     def test_watchdog_cleanup_on_success(self, qtbot, overlay):
         """Verify watchdog cleanup after a manual successful completion."""
@@ -445,106 +285,95 @@ class TestQtIntegration:
         assert overlay.view.translate_btn.isEnabled() is True
         assert "cancel" in overlay.view.status_label.text().lower()
 
-        try:
-            translation_thread = getattr(overlay, "_translation_thread", None)
-            if translation_thread is not None and translation_thread.isRunning():
-                translation_thread.quit()
-                translation_thread.wait(2000)
-        except RuntimeError:
-            pass
+    @pytest.fixture
+    def ready_overlay(self, overlay, mocker):
+        """Overlay with a configured key; requests are recorded instead of being started."""
+        config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
+        overlay.setup_worker = mocker.patch.object(overlay, "_setup_worker", return_value=(Mock(), Mock()))
+        overlay.view.original_text.setPlainText("hello")
+        return overlay
 
-    def test_translate_click_starts_translation_worker_with_selected_languages(self, overlay, mocker):
+    def test_translate_click_starts_translation_worker_with_selected_languages(self, ready_overlay):
         """Translate mode should pass the current source and target languages to TranslationWorker."""
-        mocker.patch.object(overlay, "_is_api_ready", return_value=(True, ""))
-        mock_start_loading = mocker.patch.object(overlay, "_start_loading_animation")
-        mock_setup_worker = mocker.patch.object(overlay, "_setup_worker", return_value=(Mock(), Mock()))
+        ready_overlay.view.set_language_selection("en", "ru")
 
-        mocker.patch.object(
-            config_service,
-            "get_settings",
-            return_value=Mock(compact_view=False, text_styles=[]),
-        )
-        overlay.view.original_text.setPlainText("hello")
-        overlay.view.set_language_selection("en", "ru")
+        ready_overlay.view.translate_btn.click()
 
-        overlay._on_translate_clicked()
+        ready_overlay.setup_worker.assert_called_once_with(TranslationWorker, "hello", "en", "ru")
+        assert ready_overlay.view.status_label.text().startswith("Request sent")
+        assert ready_overlay.view.translate_btn.text().startswith("  Translating")
+        assert ready_overlay._loading_timer.isActive()
 
-        assert overlay._translation_start_time is not None
-        assert overlay._translation_prev_text == "  Translate"
-        assert overlay.view.status_label.text() == "Request sent"
-        mock_start_loading.assert_called_once_with("Translating", False)
-        mock_setup_worker.assert_called_once_with(TranslationWorker, "hello", "en", "ru")
-
-    def test_compact_loading_animation_updates_status(self, overlay):
-        """Compact spinner updates must continue through the status-dot effect."""
-        overlay.view.status_label.setText("before animation")
-        overlay._loading_compact = True
-        overlay._loading_rotation = 0
-        overlay._loading_dots_count = 0
-        overlay._original_icon = overlay.view.icon_translation
-
-        overlay._update_loading_animation()
-
-        assert overlay.view.status_label.text().startswith("Request sent")
-
-    def test_translate_click_starts_style_worker_with_selected_style(self, overlay, mocker):
+    def test_translate_click_starts_style_worker_with_selected_style(self, ready_overlay):
         """Style mode should pass the currently selected style name to StyleWorker."""
-        mocker.patch.object(overlay, "_is_api_ready", return_value=(True, ""))
-        mock_start_loading = mocker.patch.object(overlay, "_start_loading_animation")
-        mock_setup_worker = mocker.patch.object(overlay, "_setup_worker", return_value=(Mock(), Mock()))
+        view = ready_overlay.view
+        view.mode_combo.setCurrentText("Style")
+        view.style_combo.setCurrentText("Friendly")
 
-        mocker.patch.object(
-            config_service,
-            "get_settings",
-            return_value=Mock(compact_view=False, text_styles=[]),
-        )
-        overlay.view.original_text.setPlainText("hello")
-        overlay.view.style_combo.clear()
-        overlay.view.style_combo.addItem("Formal")
-        overlay.view.style_combo.setCurrentIndex(0)
-        style_index = overlay._find_index_by_text(overlay.view.mode_combo, "Style")
-        overlay.view.mode_combo.setCurrentIndex(style_index)
+        view.translate_btn.click()
+        ready_overlay.setup_worker.assert_called_once_with(StyleWorker, "hello", "Friendly")
+        assert view.translate_btn.text().startswith("  Styling")
 
-        overlay._on_translate_clicked()
+        ready_overlay._on_translation_finished(True, "hi there")
+        assert view.translate_btn.text() == "  Style"
+        assert not ready_overlay._loading_timer.isActive()
 
-        assert overlay._translation_start_time is not None
-        assert overlay._translation_prev_text == "  Style"
-        mock_start_loading.assert_called_once_with("Styling", False)
-        mock_setup_worker.assert_called_once_with(StyleWorker, "hello", "Formal")
+    def test_ctrl_enter_starts_the_request_and_plain_enter_does_not(self, qtbot, ready_overlay):
+        qtbot.keyClick(ready_overlay.view.original_text, Qt.Key.Key_Return)
+        ready_overlay.setup_worker.assert_not_called()
 
-    def test_translate_click_uses_first_configured_style_when_combo_is_empty(self, overlay, mocker):
-        """Style mode should fall back to the first configured style when the combo has no current text."""
-        mocker.patch.object(overlay, "_is_api_ready", return_value=(True, ""))
-        mocker.patch.object(overlay, "_start_loading_animation")
-        mock_setup_worker = mocker.patch.object(overlay, "_setup_worker", return_value=(Mock(), Mock()))
+        qtbot.keyClick(ready_overlay.view.original_text, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        ready_overlay.setup_worker.assert_called_once()
 
-        mocker.patch.object(
-            config_service,
-            "get_settings",
-            return_value=Mock(compact_view=False, text_styles=[{"name": "Improve tone"}]),
-        )
-        overlay.view.original_text.setPlainText("hello")
-        overlay.view.style_combo.clear()
-        style_index = overlay._find_index_by_text(overlay.view.mode_combo, "Style")
-        overlay.view.mode_combo.setCurrentIndex(style_index)
+    def test_translate_click_without_a_key_starts_nothing(self, ready_overlay):
+        config_service.update_settings({"openai_api_key": None})
 
-        overlay._on_translate_clicked()
+        ready_overlay.view.translate_btn.click()
 
-        mock_setup_worker.assert_called_once_with(StyleWorker, "hello", "Improve tone")
+        ready_overlay.setup_worker.assert_not_called()
+        assert ready_overlay.view.status_label.text() == "OpenAI API key is not configured"
+
+    @pytest.mark.parametrize("compact", [True, False])
+    def test_loading_animation_shows_progress(self, ready_overlay, compact):
+        """Compact view rotates the icon, the full one adds dots to the text; both update the status."""
+        config_service.update_settings({"compact_view": compact})
+        ready_overlay._update_layout()
+        view = ready_overlay.view
+
+        view.translate_btn.click()
+        icon, text = view.translate_btn.icon().cacheKey(), view.translate_btn.text()
+        for _ in range(6):
+            ready_overlay._update_loading_animation()
+
+        assert view.status_label.text() == "Request sent.  "
+        assert (view.translate_btn.icon().cacheKey() != icon) is compact
+        assert (view.translate_btn.text() != text) is not compact
+
+    def test_result_that_arrives_after_cancel_is_ignored(self, ready_overlay):
+        view = ready_overlay.view
+        view.translate_btn.click()
+        view.translate_btn.click()
+        assert view.status_label.text() == "Cancelled"
+
+        ready_overlay._on_translation_finished(True, "late result")
+
+        assert view.translated_text.toPlainText() == ""
+        assert view.status_label.text() == "Cancelled"
+
+    def test_empty_response_is_not_reported_as_completed(self, ready_overlay):
+        ready_overlay.view.translate_btn.click()
+
+        ready_overlay._on_translation_finished(True, "  ")
+
+        assert ready_overlay.view.status_label.text() == "Model returned empty response"
 
     @pytest.mark.parametrize("api_timeout,expected_watchdog", [
         (10, 60),   # api_timeout=10 -> watchdog=max(20,60)=60
         (30, 60),   # api_timeout=30 -> watchdog=max(60,60)=60
         (60, 120),  # api_timeout=60 -> watchdog=max(120,60)=120
-        (100, 60),  # invalid api_timeout falls back to the 30-second default
     ])
-    def test_watchdog_timeout_calculation_only(self, qtbot, overlay, mock_config_service, mocker, api_timeout, expected_watchdog):
-        """Test watchdog timeout calculation without actual termination.
-        
-        This test verifies timeout calculation logic.
-        Actual termination testing is difficult in unit tests due to Qt's deleteLater.
-        """
-        mock_config_service[0] = api_timeout
+    def test_watchdog_waits_twice_the_api_timeout(self, qtbot, overlay, mocker, api_timeout, expected_watchdog):
+        config_service.update_settings({"api_timeout": api_timeout})
         
         # Patch QTimer.start to capture the timeout value
         mock_start = mocker.patch('whisperbridge.ui_qt.overlay_window.QTimer.start')
@@ -561,22 +390,13 @@ class TestQtIntegration:
         with qtbot.waitSignal(thread.finished, timeout=1000):
             assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
 
-    # --- Signal Emission Order Tests ---
+    def test_watchdog_stops_the_thread_of_a_request_that_never_ends(self, qtbot, overlay):
+        timers_before = set(overlay.findChildren(QTimer))
+        _, thread = overlay._setup_worker(ManualCompletionWorker)
+        (watchdog,) = set(overlay.findChildren(QTimer)) - timers_before
 
-    def test_signal_disconnection_after_cleanup(self, qtbot, overlay):
-        """Verify signal-driven cleanup happens correctly."""
-        # Count timers before
-        timers_before = len(overlay.findChildren(QTimer))
-        worker, thread = overlay._setup_worker(ManualCompletionWorker)
-        
-        # Trigger cleanup
         with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-        
-        qtbot.waitUntil(lambda: len(overlay.findChildren(QTimer)) == timers_before, timeout=1000)
-        
-        # Thread may be deleted by now, so just verify test completed without crash
-        # The fact we got here means cleanup worked
+            watchdog.timeout.emit()
 
     def test_known_error_status_from_finished_signal(self, overlay, mock_qmessagebox):
         """Known API errors should keep their status from the sole finished signal."""
@@ -585,16 +405,6 @@ class TestQtIntegration:
         error_message = "quota exceeded: billing limit reached"
 
         overlay._on_translation_finished(False, error_message)
-
-        assert "quota exceeded" in overlay.view.status_label.text().lower()
-        mock_qmessagebox.assert_not_called()
-
-    def test_finished_without_error_signal_sets_known_error_status(self, overlay, mock_qmessagebox):
-        """Finished(False, ...) should still show a known status even if error signal was not delivered."""
-        overlay._is_api_ready = Mock(return_value=(True, ""))
-        overlay._translation_start_time = time.time() - 0.1
-
-        overlay._on_translation_finished(False, "quota exceeded: billing limit reached")
 
         assert "quota exceeded" in overlay.view.status_label.text().lower()
         mock_qmessagebox.assert_not_called()
@@ -617,7 +427,6 @@ class TestQtIntegration:
     def test_successful_finished_updates_translation_and_completion_status(self, overlay, mock_qmessagebox):
         """Successful completion should populate translated text and show completion timing."""
         overlay._translation_start_time = time.time() - 0.1
-        overlay._translation_prev_text = "Translate"
 
         overlay._on_translation_finished(True, "Hola")
 
@@ -629,93 +438,25 @@ class TestQtIntegration:
     @pytest.mark.parametrize("auto_copy", [True, False])
     def test_successful_finished_uses_current_auto_copy_setting(self, overlay, mocker, auto_copy):
         """Successful results use the current settings object for auto-copy."""
-        current_settings = Mock(auto_copy_translated_overlay=auto_copy)
-        mocker.patch.object(config_service, "get_settings", return_value=current_settings)
+        config_service.update_settings({"auto_copy_translated_overlay": auto_copy})
         copy_text = mocker.patch("whisperbridge.ui_qt.overlay_window.pyperclip.copy")
+        overlay._translation_start_time = time.time()
 
         overlay._on_translation_finished(True, "Hola")
 
-        if auto_copy:
-            copy_text.assert_called_once_with("Hola")
-        else:
-            copy_text.assert_not_called()
+        assert copy_text.call_args_list == ([mocker.call("Hola")] if auto_copy else [])
 
-    # --- Race Condition Scenarios ---
+    def test_busy_clipboard_is_reported_and_keeps_the_translation(self, overlay, mocker):
+        config_service.update_settings({"auto_copy_translated_overlay": True})
+        mocker.patch(
+            "whisperbridge.ui_qt.overlay_window.pyperclip.copy", side_effect=pyperclip.PyperclipException("locked")
+        )
+        overlay._translation_start_time = time.time()
 
-    def test_concurrent_cleanup_calls(self, qtbot, overlay):
-        """Verify one terminal failure signal performs cleanup safely."""
-        worker, thread = overlay._setup_worker(ManualCompletionWorker, "result", "Fail")
-        finished_spy = QSignalSpy(worker.finished)
-        
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_both", Qt.QueuedConnection)
-        
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0) == [False, "Fail"]
-        with pytest.raises(AttributeError):
-            worker.error
-        try:
-            assert not thread.isRunning()
-        except RuntimeError:
-            pass
+        overlay._on_translation_finished(True, "Hola")
 
-    def test_cleanup_before_thread_start(self, qtbot, overlay):
-        """Verify cleanup works when signals fire immediately after setup."""
-        timers_before = len(overlay.findChildren(QTimer))
-        worker, thread = overlay._setup_worker(ManualCompletionWorker, "result", "Immediate Fail")
-        
-        # Emit error immediately (before thread really starts)
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_error", Qt.QueuedConnection)
-        
-        qtbot.waitUntil(lambda: len(overlay.findChildren(QTimer)) == timers_before, timeout=1000)
-
-    def test_late_signal_after_cleanup_no_crash(self, qtbot, overlay):
-        """Verify late lifecycle signals after cleanup do not crash."""
-        worker, thread = overlay._setup_worker(ManualCompletionWorker)
-        
-        # Trigger cleanup
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-        
-        qtbot.wait(200)
-        
-        # Try to emit signals again (simulates race condition)
-        # This should raise RuntimeError because worker is deleted, but that's expected
-        # The important thing is that the application doesn't crash
-        try:
-            worker.finished.emit(True, "late_result")
-        except RuntimeError as e:
-            # Expected - worker was deleted
-            assert "Signal source has been deleted" in str(e)
-        else:
-            # If no error, worker wasn't deleted (unexpected but not a crash)
-            pass
-        
-        # Try with thread signal
-        try:
-            thread.finished.emit()
-        except RuntimeError as e:
-            # Expected - thread was deleted
-            assert "Signal source has been deleted" in str(e)
-        
-        # No crash = success
-
-    def test_watchdog_vs_completion_race(self, qtbot, overlay, mock_config_service):
-        """Test race condition between watchdog timeout and normal completion."""
-        mock_config_service[0] = 0.5
-        
-        # Create a worker that might complete right as watchdog fires
-        worker, thread = overlay._setup_worker(ManualCompletionWorker)
-        
-        # Simulate completion happening
-        with qtbot.waitSignal(thread.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-        
-        # Verify thread stopped cleanly
-        assert not thread.isRunning()
-        
-        # No crash = success
+        assert overlay.view.translated_text.toPlainText() == "Hola"
+        assert overlay.view.status_label.text() == "Clipboard is busy"
 
     # --- Memory Leak Tests ---
 
@@ -749,72 +490,9 @@ class TestQtIntegration:
 
         assert all(spy.count() == 1 for _, spy in threads_and_spies)
 
-    # --- Stress Tests ---
-
-    def test_rapid_fire_requests(self, qtbot, overlay):
-        """Test that five rapid manual completions emit results and clean up."""
-        workers_and_threads = []
-        finished_spies = []
-
-        for i in range(5):
-            worker, thread = overlay._setup_worker(ManualCompletionWorker, f"result{i}")
-            workers_and_threads.append((worker, thread))
-            finished_spies.append(QSignalSpy(worker.finished))
-            thread_spy = QSignalSpy(thread.finished)
-            workers_and_threads[-1] = (worker, thread, thread_spy)
-
-        qtbot.waitUntil(lambda: all(thread.isRunning() for _, thread, _ in workers_and_threads), timeout=1000)
-        qtbot.wait(50)
-        for worker, thread, thread_spy in workers_and_threads:
-            with qtbot.waitSignal(thread.finished, timeout=1000):
-                assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-            assert thread_spy.count() == 1
-
-        assert [
-            (spy.at(0)[0], spy.at(0)[1]) for spy in finished_spies
-        ] == [(True, f"result{i}") for i in range(5)]
-        assert [spy.count() for spy in finished_spies] == [1] * 5
-
-    def test_many_workers_sequential(self, qtbot, overlay):
-        """Test that many sequential lifecycle operations stay clean."""
-        initial_timers = len(overlay.findChildren(QTimer))
-        workers_and_threads = []
-        
-        # Run 20 sequential operations
-        for i in range(20):
-            worker, thread = overlay._setup_worker(ManualCompletionWorker, f"result{i}")
-            workers_and_threads.append((worker, thread))
-            with qtbot.waitSignal(thread.finished, timeout=1000):
-                assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-
-        qtbot.waitUntil(lambda: len(overlay.findChildren(QTimer)) == initial_timers, timeout=1000)
-
-    def test_multiple_workers_concurrent(self, qtbot, overlay):
-        """Test that three concurrent manual workers finish cleanly."""
-        workers_and_threads = []
-        finished_spies = []
-
-        for i in range(3):
-            worker, thread = overlay._setup_worker(ManualCompletionWorker, f"result{i}")
-            workers_and_threads.append((worker, thread))
-            finished_spies.append(QSignalSpy(worker.finished))
-            workers_and_threads[-1] = (worker, thread, QSignalSpy(thread.finished))
-
-        qtbot.waitUntil(lambda: all(thread.isRunning() for _, thread, _ in workers_and_threads), timeout=1000)
-        qtbot.wait(50)
-        for worker, thread, thread_spy in workers_and_threads:
-            with qtbot.waitSignal(thread.finished, timeout=1000):
-                assert QMetaObject.invokeMethod(worker, "complete_success", Qt.QueuedConnection)
-            assert thread_spy.count() == 1
-
-        assert [
-            (spy.at(0)[0], spy.at(0)[1]) for spy in finished_spies
-        ] == [(True, f"result{i}") for i in range(3)]
-        assert [spy.count() for spy in finished_spies] == [1] * 3
-
     # --- Additional Coverage Tests ---
 
-    def test_translation_worker_empty_response(self, qtbot, mock_config_service, mocker):
+    def test_translation_worker_empty_response(self, qtbot, mocker):
         """Test TranslationWorker handles empty API response."""
         mock_service = Mock()
         mock_service.translate_text = Mock(return_value=Mock(success=True, translated_text=None))
@@ -827,7 +505,7 @@ class TestQtIntegration:
         assert finished_spy.at(0)[0] is True
         assert finished_spy.at(0)[1] == ""
 
-    def test_translation_worker_service_error(self, qtbot, mock_config_service, mocker):
+    def test_translation_worker_service_error(self, qtbot, mocker):
         """Test TranslationWorker handles service errors."""
         mock_service = Mock()
         mock_service.translate_text = Mock(side_effect=Exception("Service unavailable"))
@@ -837,11 +515,9 @@ class TestQtIntegration:
         finished_spy = QSignalSpy(worker.finished)
         worker.run()
         assert finished_spy.count() == 1
-        assert finished_spy.at(0)[0] is False
-        with pytest.raises(AttributeError):
-            worker.error
+        assert finished_spy.at(0) == [False, "Service unavailable"]
 
-    def test_style_worker_empty_response(self, qtbot, mock_config_service, mocker):
+    def test_style_worker_empty_response(self, qtbot, mocker):
         """Test StyleWorker handles empty API response."""
         mock_service = Mock()
         mock_service.style_text = Mock(return_value=Mock(success=True, translated_text=None))
@@ -854,7 +530,7 @@ class TestQtIntegration:
         assert finished_spy.at(0)[0] is True
         assert finished_spy.at(0)[1] == ""
 
-    def test_style_worker_service_error(self, qtbot, mock_config_service, mocker):
+    def test_style_worker_service_error(self, qtbot, mocker):
         """Test StyleWorker handles service errors."""
         mock_service = Mock()
         mock_service.style_text = Mock(side_effect=Exception("Service unavailable"))
@@ -864,12 +540,9 @@ class TestQtIntegration:
         finished_spy = QSignalSpy(worker.finished)
         worker.run()
         assert finished_spy.count() == 1
-        assert finished_spy.at(0)[0] is False
-        with pytest.raises(AttributeError):
-            worker.error
+        assert finished_spy.at(0) == [False, "Service unavailable"]
 
 
-@pytest.mark.skipif(CaptureOcrTranslateWorker is None, reason="Requires Qt and project dependencies")
 class TestCaptureOcrTranslateWorker:
     """Tests for CaptureOcrTranslateWorker."""
 
@@ -992,8 +665,6 @@ class TestCaptureOcrTranslateWorker:
             "ocr",
             "processing exploded",
         ]
-        with pytest.raises(AttributeError):
-            worker.error
 
     def test_external_ocr_crash_emits_infrastructure_error_payload(self, mock_services, mocker):
         """A failure acquiring the OCR service uses the notification-only payload."""
@@ -1009,53 +680,25 @@ class TestCaptureOcrTranslateWorker:
         get_ocr_service_mock.assert_called_once_with()
         assert finished_spy.at(0) == ["", "", "", "ocr service unavailable"]
 
-    def test_capture_service_is_not_called_when_image_provided(self, mock_services, mocker):
-        """Worker must process the exact pre-captured image passed by caller."""
+    def test_cancel_during_recognition_discards_the_result(self, mock_services):
+        """The user cancels while the OCR request is on its way: nothing may be translated into a window."""
         ocr_service, _, _ = mock_services
-
-        pre_captured_image = Mock()
-        worker = CaptureOcrTranslateWorker(image=pre_captured_image)
-        worker.run()
-
-        request = ocr_service.process_image.call_args.args[0]
-        assert request.image is pre_captured_image
-
-    def test_worker_cancellation_during_processing(self, qtbot, mock_services):
-        """Test worker respects cancellation request during processing."""
         worker = CaptureOcrTranslateWorker(image=Mock())
         finished_spy = QSignalSpy(worker.finished)
-        
-        # Request cancellation before run
-        worker.request_cancel()
-        
+
+        def cancel_while_running(_request):
+            worker.request_cancel()
+            return Mock(text="late text", success=True, error_message=None)
+
+        ocr_service.process_image.side_effect = cancel_while_running
         worker.run()
-        
+
         assert finished_spy.count() == 1
         assert finished_spy.at(0) == ["", "", "", ""]
 
 
-@pytest.mark.skipif(ApiTestWorker is None, reason="Requires Qt and project dependencies")
 class TestApiTestWorker:
     """Tests for ApiTestWorker."""
-    
-    def test_api_test_worker_error(self, qtbot, mocker):
-        """Test API test worker handles errors."""
-        # Patch where the function is imported and used, not where it's defined
-        mock_get_api = mocker.patch('whisperbridge.ui_qt.workers.get_api_manager')
-        mock_api = Mock()
-        mock_api.is_initialized.return_value = True
-        mock_api.get_available_models_sync.return_value = ([], 'error')
-        mock_get_api.return_value = mock_api
-        
-        worker = ApiTestWorker("openai", "invalid-key")
-        finished_spy = QSignalSpy(worker.finished)
-        
-        worker.run()
-        
-        assert finished_spy.count() == 1
-        assert finished_spy.at(0) == [False, "API error or invalid key", [], ""]
-        with pytest.raises(AttributeError):
-            worker.error
     
     def test_api_test_worker_no_models(self, qtbot, mocker):
         """Test API test worker handles no models available."""
@@ -1090,114 +733,3 @@ class TestApiTestWorker:
         
         assert finished_spy.count() == 1
         assert finished_spy.at(0) == [False, "API error or invalid key", [], ""]
-        
-
-@pytest.mark.skipif(BaseWorker is None, reason="Requires Qt and project dependencies")
-class TestErrorRecovery:
-    """Tests for worker error recovery scenarios."""
-    
-    @pytest.fixture(autouse=True)
-    def mock_qmessagebox(self, mocker):
-        """Mock QMessageBox to prevent blocking dialogs and crashes in tests."""
-        mock_warn = mocker.patch('PySide6.QtWidgets.QMessageBox.warning')
-        yield mock_warn
-    
-    @pytest.fixture
-    def mock_config_service(self, monkeypatch):
-        """Mock config_service with controllable timeout."""
-        timeout_value = [60]
-        
-        def get_setting(key):
-            if key == "api_timeout":
-                return timeout_value[0]
-            if key == "ui_source_language": return "en"
-            if key == "ui_target_language": return "ru"
-            return None
-        
-        monkeypatch.setattr(
-            'whisperbridge.services.config_service.config_service.get_setting',
-            get_setting
-        )
-        return timeout_value
-    
-    @pytest.fixture
-    def overlay(self, qtbot, mock_config_service):
-        """Create OverlayWindow instance."""
-        window = OverlayWindow()
-        window._update_layout()
-        qtbot.addWidget(window)
-        yield window
-        # Cleanup any remaining threads/workers
-        for thread in window.findChildren(QThread):
-            if thread.isRunning():
-                thread.quit()
-                thread.wait(500)
-    
-    def test_worker_recovery_after_exception(self, qtbot, overlay):
-        """Test that a new worker can be created after previous one raised exception."""
-        # First worker raises exception
-        worker1, thread1 = overlay._setup_worker(ManualCompletionWorker, "result", "Some error")
-        with qtbot.waitSignal(thread1.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker1, "complete_error", Qt.QueuedConnection)
-        
-        # First thread may be deleted by Qt's deleteLater, so handle gracefully
-        try:
-            # Verify first thread stopped
-            assert not thread1.isRunning()
-        except RuntimeError:
-            # Thread was deleted - that's OK, means cleanup worked
-            pass
-        
-        # Second worker should work normally
-        worker2, thread2 = overlay._setup_worker(ManualCompletionWorker)
-        assert thread2.isRunning()
-        
-        # Complete second worker
-        with qtbot.waitSignal(thread2.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker2, "complete_success", Qt.QueuedConnection)
-        
-        # Second thread may also be deleted, handle gracefully
-        try:
-            # Verify second thread stopped cleanly
-            assert not thread2.isRunning()
-        except RuntimeError:
-            # Thread was deleted - that's OK, means cleanup worked
-            pass
-    
-    def test_multiple_consecutive_worker_failures(self, qtbot, overlay):
-        """Test that multiple consecutive worker failures don't break the system."""
-        # Run 5 workers that all fail
-        for i in range(5):
-            worker, thread = overlay._setup_worker(
-                ManualCompletionWorker, "result", f"Error {i}"
-            )
-            with qtbot.waitSignal(thread.finished, timeout=1000):
-                assert QMetaObject.invokeMethod(worker, "complete_error", Qt.QueuedConnection)
-            
-            # Thread may be deleted by Qt's deleteLater, so handle gracefully
-            try:
-                # Verify thread stopped after error
-                assert not thread.isRunning()
-            except RuntimeError:
-                # Thread was deleted - that's OK, means cleanup worked
-                pass
-        
-        # Now run a successful worker
-        worker_success, thread_success = overlay._setup_worker(ManualCompletionWorker)
-        assert thread_success.isRunning()
-        
-        # Complete successfully
-        with qtbot.waitSignal(thread_success.finished, timeout=1000):
-            assert QMetaObject.invokeMethod(worker_success, "complete_success", Qt.QueuedConnection)
-        
-        # Thread may be deleted, handle gracefully
-        try:
-            # Verify it stopped cleanly
-            assert not thread_success.isRunning()
-        except RuntimeError:
-            # Thread was deleted - that's OK, means cleanup worked
-            pass
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])

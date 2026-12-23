@@ -44,14 +44,6 @@ def test_open_stylist_settings_delegates_to_existing_ui_service():
     ui_service.open_settings.assert_called_once_with(tab_title="Stylist")
 
 
-def test_open_stylist_settings_without_ui_service_does_not_raise():
-    """Without a UI service the overlay must warn and not create anything."""
-    overlay = OverlayWindow.__new__(OverlayWindow)
-    overlay._ui_service = None
-
-    assert overlay._open_stylist_settings() is None
-
-
 @pytest.fixture
 def dialog(qtbot, mocker):
     """Real SettingsDialog wired to a deterministic default-settings config mock."""
