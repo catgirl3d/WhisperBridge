@@ -69,7 +69,6 @@ class TranslatorSettingsDialog(QDialog):
             'width': 64,
             'minimum': TRANSLATOR_FONT_SIZE_MIN,
             'maximum': TRANSLATOR_FONT_SIZE_MAX,
-            'single_step': 1,
         },
         'auto_copy_translated_checkbox': {
             'text': "Auto-copy translated text to clipboard",
@@ -119,7 +118,6 @@ class TranslatorSettingsDialog(QDialog):
             config_maps, "translator", "translator_font_size_spinbox", QSpinBox
         )
         self.translator_font_size_spinbox.setRange(font_size_config["minimum"], font_size_config["maximum"])
-        self.translator_font_size_spinbox.setSingleStep(font_size_config["single_step"])
         self.translator_font_size_spinbox.setValue(_resolve_translator_font_size_setting(settings))
         self.translator_font_size_spinbox.valueChanged.connect(self._on_translator_font_size_changed)
 

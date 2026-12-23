@@ -30,7 +30,6 @@ def apply_widget_config(widget: Any, config: Mapping[str, Any]) -> None:
     - icon_size: (w, h)
     - font: tuple suitable for QFont(*font)
     - placeholder
-    - single_step
     """
     if not config:
         return
@@ -64,9 +63,6 @@ def apply_widget_config(widget: Any, config: Mapping[str, Any]) -> None:
         widget.setFont(QFont(*config["font"]))
     if "placeholder" in config and hasattr(widget, "setPlaceholderText"):
         widget.setPlaceholderText(config["placeholder"])
-
-    if "single_step" in config and hasattr(widget, "setSingleStep"):
-        widget.setSingleStep(config["single_step"])
 
 
 def create_widget(
