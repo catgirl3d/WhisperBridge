@@ -272,7 +272,6 @@ def test_language_of_the_typed_text_is_shown(overlay):
         (APIErrorType.NETWORK, "Network error", False),
         (APIErrorType.SERVER_ERROR, "Server error", False),
         (APIErrorType.UNKNOWN, "Failed", True),
-        (APIErrorType.AUTHENTICATION, "Failed", True),
     ],
 )
 def test_api_error_is_shown_as_a_short_status(overlay, error_type, status, boxed):

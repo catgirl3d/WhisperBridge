@@ -2,11 +2,10 @@
 Tests for error handling in api_manager.errors module.
 
 This module tests error classification functionality including:
-- Authentication error classification
-- Rate limit error classification
-- Network/timeout error classification
-- Server error classification (5xx)
-- Unknown error fallback
+- Timeout and network errors, recognized by their class
+- Proxy and text-only errors, which are unknown and not retried
+- OpenAI quota errors, told apart from rate limits by their code
+- Error without a text named by its class
 - requires_initialization decorator
 - Network diagnostics logging
 """
@@ -16,9 +15,9 @@ import sys
 import httpx
 import openai
 import pytest
-from google.genai import errors as google_errors
 
 from whisperbridge.core.api_manager.errors import (
+    APIError,
     APIErrorType,
     classify_error,
     is_retryable,
@@ -30,59 +29,44 @@ from whisperbridge.core.api_manager.errors import (
 REQUEST = httpx.Request("POST", "https://api.example.test/")
 
 
-def openai_error(error_class, status, message):
-    return error_class(message, response=httpx.Response(status, request=REQUEST), body=None)
-
-
-def google_error(status, message):
-    return google_errors.APIError(status, {"error": {"code": status, "message": message, "status": "X"}})
-
-
-def deepl_error(status):
-    return httpx.HTTPStatusError(f"Client error '{status}'", request=REQUEST, response=httpx.Response(status, request=REQUEST))
-
-
-PROVIDER_ERRORS = [
-    pytest.param(openai_error(openai.AuthenticationError, 401, "Incorrect API key provided"),
-                 APIErrorType.AUTHENTICATION, False, id="openai-auth"),
-    pytest.param(openai_error(openai.RateLimitError, 429, "Rate limit reached. Add a payment method at .../account/billing"),
-                 APIErrorType.RATE_LIMIT, True, id="openai-rate-limit"),
-    pytest.param(openai_error(openai.RateLimitError, 429, "You exceeded your current quota"),
-                 APIErrorType.QUOTA_EXCEEDED, False, id="openai-quota"),
+# Errors with a status are tested in test_translation_service.py, as the real libraries raise them
+ERRORS_WITHOUT_A_STATUS = [
     pytest.param(openai.APITimeoutError(request=REQUEST), APIErrorType.TIMEOUT, False, id="openai-timeout"),
-    pytest.param(openai.APIConnectionError(request=REQUEST), APIErrorType.NETWORK, True, id="openai-connection"),
-    pytest.param(openai_error(openai.InternalServerError, 503, "Overloaded"),
-                 APIErrorType.SERVER_ERROR, True, id="openai-503"),
-    pytest.param(openai_error(openai.BadRequestError, 400, "Unsupported value"),
-                 APIErrorType.UNKNOWN, False, id="openai-400"),
-    pytest.param(google_error(429, "Resource has been exhausted"), APIErrorType.RATE_LIMIT, True, id="google-429"),
-    pytest.param(google_error(503, "The model is overloaded"), APIErrorType.SERVER_ERROR, True, id="google-503"),
-    pytest.param(google_error(400, "API key not valid. INVALID_ARGUMENT"),
-                 APIErrorType.INVALID_REQUEST, False, id="google-400"),
-    pytest.param(deepl_error(456), APIErrorType.QUOTA_EXCEEDED, False, id="deepl-456"),
-    pytest.param(deepl_error(429), APIErrorType.RATE_LIMIT, True, id="deepl-429"),
-    pytest.param(deepl_error(503), APIErrorType.SERVER_ERROR, True, id="deepl-503"),
-    pytest.param(httpx.ConnectError("[Errno 11001] getaddrinfo failed"), APIErrorType.NETWORK, True, id="httpx-connect"),
-    # Windows describes the error in its own language, so the text does not help
-    pytest.param(httpx.ReadError("[WinError 10054] Удаленный хост принудительно разорвал существующее подключение"),
-                 APIErrorType.NETWORK, True, id="httpx-read"),
-    pytest.param(httpx.RemoteProtocolError("Server disconnected without sending a response."),
-                 APIErrorType.NETWORK, True, id="httpx-disconnected"),
+    pytest.param(httpx.ConnectTimeout("no words"), APIErrorType.TIMEOUT, False, id="httpx-connect-timeout"),
+    pytest.param(httpx.ReadTimeout("no words"), APIErrorType.TIMEOUT, False, id="httpx-read-timeout"),
+    pytest.param(openai.APIConnectionError(message="no words", request=REQUEST), APIErrorType.NETWORK, True,
+                 id="openai-connection"),
+    pytest.param(httpx.ConnectError("no words"), APIErrorType.NETWORK, True, id="httpx-connect"),
+    pytest.param(httpx.ReadError("no words"), APIErrorType.NETWORK, True, id="httpx-read"),
+    pytest.param(httpx.RemoteProtocolError("no words"), APIErrorType.NETWORK, True, id="httpx-disconnected"),
     # Not "Network error": the user has to see what the proxy wants
-    pytest.param(httpx.ProxyError("407 Proxy Authentication Required"), APIErrorType.AUTHENTICATION, False, id="httpx-proxy"),
-    pytest.param(httpx.ReadTimeout("The read operation timed out"), APIErrorType.TIMEOUT, False, id="httpx-read-timeout"),
-    pytest.param(ValueError("Model name must be provided"), APIErrorType.UNKNOWN, False, id="value-error"),
+    pytest.param(httpx.ProxyError("407 Proxy Authentication Required"), APIErrorType.UNKNOWN, False, id="httpx-proxy"),
+    pytest.param(ValueError("network connection timeout, billing quota, rate limit"), APIErrorType.UNKNOWN, False,
+                 id="only-words"),
 ]
 
 
-@pytest.mark.parametrize(("error", "error_type", "retryable"), PROVIDER_ERRORS)
-def test_classify_error_recognizes_provider_errors(error, error_type, retryable):
-    """Each provider's error is recognized by its status, class name or text."""
-    api_error = classify_error(error)
-
-    assert api_error.error_type == error_type
-    assert api_error.message == str(error)
+@pytest.mark.parametrize(("error", "error_type", "retryable"), ERRORS_WITHOUT_A_STATUS)
+def test_error_without_a_status_is_recognized_by_its_class(error, error_type, retryable):
+    assert classify_error(error) == APIError(error_type, str(error))
     assert is_retryable(error) is retryable
+
+
+@pytest.mark.parametrize("field", ["code", "type"])
+@pytest.mark.parametrize("value", [
+    "insufficient_quota",
+    "credit_balance_exhausted",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+    "api_key_spend_limit_exceeded",
+    "organization_usage_limit_exceeded",
+])
+def test_openai_quota_is_not_a_rate_limit(field, value):
+    """Both come with status 429, only the code tells them apart."""
+    error = openai.RateLimitError("no words", response=httpx.Response(429, request=REQUEST), body={field: value})
+
+    assert classify_error(error).error_type == APIErrorType.QUOTA_EXCEEDED
+    assert not is_retryable(error)
 
 
 def test_error_without_a_text_is_named_by_its_class():

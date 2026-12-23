@@ -18,6 +18,10 @@ from openai.types.chat import ChatCompletion
 from whisperbridge.core.config import Settings
 from whisperbridge.core.provider_catalog import APIProvider
 
+REQUEST = httpx.Request("POST", "https://api.example.test/")
+RATE_LIMIT_ERROR = openai.RateLimitError("slow down", response=httpx.Response(429, request=REQUEST), body=None)
+AUTHENTICATION_ERROR = openai.AuthenticationError("bad key", response=httpx.Response(401, request=REQUEST), body=None)
+
 
 # ============================================================================
 # Initialized API Manager Fixtures (Specific to this file)
@@ -221,12 +225,11 @@ class TestMakeRequestSync:
         }.get(key)
 
         # First two calls fail, third succeeds
-        error = Exception("rate limit exceeded")
         mock_response = mocker.Mock()
         mock_response.choices = [mocker.Mock()]
         mock_response.choices[0].message.content = "Test response"
         mock_client = mocker.Mock()
-        mock_client.chat.completions.create.side_effect = [error, error, mock_response]
+        mock_client.chat.completions.create.side_effect = [RATE_LIMIT_ERROR, RATE_LIMIT_ERROR, mock_response]
 
         mocker.patch(
             "whisperbridge.core.api_manager.providers.openai.OpenAI",
@@ -258,9 +261,8 @@ class TestMakeRequestSync:
             "api_timeout": 30,
         }.get(key)
 
-        error = Exception("rate limit exceeded")
         mock_client = mocker.Mock()
-        mock_client.chat.completions.create.side_effect = error
+        mock_client.chat.completions.create.side_effect = RATE_LIMIT_ERROR
 
         mocker.patch(
             "whisperbridge.core.api_manager.providers.openai.OpenAI",
@@ -270,14 +272,14 @@ class TestMakeRequestSync:
         api_manager.initialize()
         mocker.patch("tenacity.nap.time.sleep")
 
-        with pytest.raises(Exception, match="rate limit exceeded") as caught:
+        with pytest.raises(openai.RateLimitError) as caught:
             api_manager.make_request_sync(
                 APIProvider.OPENAI,
                 model="gpt-5.4-mini",
                 messages=[{"role": "user", "content": "Hello"}],
             )
 
-        assert caught.value is error
+        assert caught.value is RATE_LIMIT_ERROR
         assert mock_client.chat.completions.create.call_count == 3
 
     def test_make_request_sync_no_retry_on_auth_error(self, api_manager, mock_config_service, mocker):
@@ -289,9 +291,8 @@ class TestMakeRequestSync:
             "api_timeout": 30,
         }.get(key)
 
-        error = Exception("unauthorized: invalid api key")
         mock_client = mocker.Mock()
-        mock_client.chat.completions.create.side_effect = error
+        mock_client.chat.completions.create.side_effect = AUTHENTICATION_ERROR
 
         mocker.patch(
             "whisperbridge.core.api_manager.providers.openai.OpenAI",
@@ -301,7 +302,7 @@ class TestMakeRequestSync:
         api_manager.initialize()
 
         # Act & Assert
-        with pytest.raises(Exception, match="unauthorized"):
+        with pytest.raises(openai.AuthenticationError):
             api_manager.make_request_sync(
                 APIProvider.OPENAI,
                 model="gpt-5.4-mini",

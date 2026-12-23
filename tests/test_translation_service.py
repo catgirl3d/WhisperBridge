@@ -215,7 +215,7 @@ def test_missing_model_is_an_error_without_a_request(provider, request_text):
 
 @pytest.mark.parametrize("request_text", [translate, style])
 @pytest.mark.parametrize("status, error_type", [
-    (401, APIErrorType.AUTHENTICATION),
+    (401, APIErrorType.UNKNOWN),
     (429, APIErrorType.RATE_LIMIT),
     (500, APIErrorType.SERVER_ERROR),
 ])
@@ -227,6 +227,38 @@ def test_provider_error_is_reported_in_the_response(provider, mocker, request_te
 
     assert (response.success, response.translated_text) == (False, "")
     assert response.error.error_type == error_type
+
+
+@pytest.mark.parametrize("name, status, error, error_type, attempts", [
+    ("openai", 400, {"message": "network connection timeout, billing quota, rate limit"}, APIErrorType.UNKNOWN, 1),
+    ("openai", 401, {"message": "Incorrect API key provided"}, APIErrorType.UNKNOWN, 1),
+    ("openai", 429, {"message": "Add a payment method in billing", "code": "rate_limit_exceeded"}, APIErrorType.RATE_LIMIT, 3),
+    ("openai", 429, {"message": "Too fast", "type": "rate_limit_error", "code": "slow_down"}, APIErrorType.RATE_LIMIT, 3),
+    ("openai", 429, {"message": "No money", "code": "credit_balance_exhausted"}, APIErrorType.QUOTA_EXCEEDED, 1),
+    ("openai", 503, {"message": "Overloaded"}, APIErrorType.SERVER_ERROR, 3),
+    ("openai", 504, {"message": "Too slow"}, APIErrorType.TIMEOUT, 1),
+    ("google", 400, {"message": "API key not valid"}, APIErrorType.UNKNOWN, 1),
+    ("google", 402, {"message": "No money"}, APIErrorType.QUOTA_EXCEEDED, 1),
+    ("google", 429, {"message": "You exceeded your current quota"}, APIErrorType.RATE_LIMIT, 3),
+    ("google", 503, {"message": "Overloaded"}, APIErrorType.SERVER_ERROR, 3),
+    ("google", 504, {"message": "Too slow"}, APIErrorType.TIMEOUT, 1),
+    ("deepl", 403, {}, APIErrorType.UNKNOWN, 1),
+    ("deepl", 408, {}, APIErrorType.TIMEOUT, 1),
+    ("deepl", 429, {}, APIErrorType.RATE_LIMIT, 3),
+    ("deepl", 456, {}, APIErrorType.QUOTA_EXCEEDED, 1),
+    ("deepl", 503, {}, APIErrorType.SERVER_ERROR, 3),
+])
+def test_error_is_recognized_by_its_status_and_code(provider, mocker, name, status, error, error_type, attempts):
+    """The errors are made by the real libraries. The words in them mean nothing."""
+    mocker.patch("time.sleep")
+    config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35 if name == "google" else None})
+    get_api_manager().reinitialize()
+    provider.status, provider.error = status, error
+
+    response = translate(ENGLISH)
+
+    assert response.error.error_type == error_type
+    assert len(provider.requests) == attempts
 
 
 @pytest.mark.parametrize("name", ["google", "deepl"])

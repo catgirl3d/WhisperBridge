@@ -107,7 +107,7 @@ def test_answer_without_text_is_an_error(provider, answer, has_choices):
 
 
 @pytest.mark.parametrize("status, error_type, attempts", [
-    (401, APIErrorType.AUTHENTICATION, 1),
+    (401, APIErrorType.UNKNOWN, 1),
     (429, APIErrorType.RATE_LIMIT, 3),
     (500, APIErrorType.SERVER_ERROR, 3),
 ])

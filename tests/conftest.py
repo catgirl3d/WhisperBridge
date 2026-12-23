@@ -112,18 +112,19 @@ def loguru_caplog(caplog):
 def provider(monkeypatch):
     """Fake network under the real app: what the provider replies, and what was sent to it.
 
-    `answer` is the content of the reply, `has_choices` whether the reply has choices at all, `status` its HTTP status.
+    `answer` is the content of the reply, `has_choices` whether the reply has choices at all, `status` its HTTP status,
+    `error` what an unsuccessful reply says.
     """
     from whisperbridge.core import api_manager as api_manager_module
     from whisperbridge.services import translation_service as translation_module
     from whisperbridge.services.config_service import config_service
 
-    fake = SimpleNamespace(answer="giraffe text", has_choices=True, status=200, requests=[])
+    fake = SimpleNamespace(answer="giraffe text", has_choices=True, status=200, error={"message": "rejected"}, requests=[])
 
     def handle(_transport, request):
         fake.requests.append(SimpleNamespace(url=str(request.url), body=request.read().decode()))
         if fake.status != 200:
-            return httpx.Response(fake.status, json={"error": {"message": "rejected"}}, request=request)
+            return httpx.Response(fake.status, json={"error": fake.error}, request=request)
         if "deepl" in request.url.host:
             return httpx.Response(200, json={"translations": [{"text": fake.answer}]}, request=request)
         if "googleapis" in request.url.host:

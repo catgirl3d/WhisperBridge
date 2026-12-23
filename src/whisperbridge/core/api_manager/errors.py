@@ -20,18 +20,17 @@ from functools import wraps
 from typing import Any, Dict, Optional
 
 import httpx
+import openai
 from loguru import logger
 
 
 class APIErrorType(str, Enum):
     """Types of API errors."""
 
-    AUTHENTICATION = "authentication"
     RATE_LIMIT = "rate_limit"
     QUOTA_EXCEEDED = "quota_exceeded"
     NETWORK = "network"
     TIMEOUT = "timeout"
-    INVALID_REQUEST = "invalid_request"
     SERVER_ERROR = "server_error"
     UNKNOWN = "unknown"
 
@@ -55,43 +54,43 @@ def requires_initialization(func):
     return sync_wrapper
 
 
-def _http_status(error: Exception) -> Optional[int]:
-    """The status is in a different place in the errors of OpenAI, Google and httpx (DeepL)."""
-    response = getattr(error, "response", None)
-    for status in (getattr(error, "status_code", None), getattr(error, "code", None), getattr(response, "status_code", None)):
-        if isinstance(status, int):
-            return status
-    return None
+# OpenAI sends them with status 429, the same as for too many requests:
+# https://developers.openai.com/api/docs/guides/error-codes
+OPENAI_QUOTA_CODES = (
+    "insufficient_quota",
+    "credit_balance_exhausted",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+    "api_key_spend_limit_exceeded",
+    "organization_usage_limit_exceeded",
+)
+
+
+def _error_type(error: Exception) -> APIErrorType:
+    """Recognize an error by its class, HTTP status and code. The text is for people: its words and language change."""
+    if isinstance(error, (openai.APITimeoutError, httpx.TimeoutException)):  # the first one is an APIConnectionError too
+        return APIErrorType.TIMEOUT
+    if isinstance(error, (openai.APIConnectionError, httpx.NetworkError, httpx.RemoteProtocolError)):
+        return APIErrorType.NETWORK
+
+    # The errors of OpenAI, Google and httpx (DeepL) all keep the HTTP response
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    if status is None:
+        return APIErrorType.UNKNOWN
+    if status in (402, 456):  # Google, DeepL
+        return APIErrorType.QUOTA_EXCEEDED
+    if status == 429:
+        codes = (getattr(error, "code", None), getattr(error, "type", None))
+        return APIErrorType.QUOTA_EXCEEDED if any(code in OPENAI_QUOTA_CODES for code in codes) else APIErrorType.RATE_LIMIT
+    if status in (408, 504):
+        return APIErrorType.TIMEOUT
+    if status >= 500:
+        return APIErrorType.SERVER_ERROR
+    return APIErrorType.UNKNOWN
 
 
 def classify_error(error: Exception) -> APIError:
-    """Recognize an error of any provider by its HTTP status, class name or text."""
-    status = _http_status(error)
-    name = type(error).__name__.lower()
-    text = str(error).lower()
-
-    def mentions(*words: str) -> bool:
-        return any(word in text for word in words)
-
-    if status == 401 or mentions("unauthorized", "invalid api key", "authentication"):
-        error_type = APIErrorType.AUTHENTICATION
-    elif mentions("rate limit", "too many requests"):
-        error_type = APIErrorType.RATE_LIMIT
-    elif status == 456 or mentions("quota", "billing"):  # 456 is DeepL's own status
-        error_type = APIErrorType.QUOTA_EXCEEDED
-    elif status == 429:
-        error_type = APIErrorType.RATE_LIMIT
-    elif "timeout" in name or mentions("timeout", "timed out"):
-        error_type = APIErrorType.TIMEOUT
-    elif isinstance(error, (httpx.NetworkError, httpx.RemoteProtocolError)) or mentions("network", "connection", "dns"):
-        error_type = APIErrorType.NETWORK
-    elif status is not None and status >= 500:
-        error_type = APIErrorType.SERVER_ERROR
-    elif mentions("invalid", "bad request", "malformed"):
-        error_type = APIErrorType.INVALID_REQUEST
-    else:
-        error_type = APIErrorType.UNKNOWN
-    return APIError(error_type, str(error) or type(error).__name__)
+    return APIError(_error_type(error), str(error) or type(error).__name__)
 
 
 def is_retryable(error: Exception) -> bool:
