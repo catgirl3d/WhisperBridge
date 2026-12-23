@@ -12,12 +12,13 @@ from PySide6.QtCore import QObject, Signal
 
 import pyperclip
 
+from ..core.api_manager.errors import APIError, APIErrorType
 from ..services.config_service import config_service as _config_service
 from ..services.translation_service import get_translation_service
 
 
 class CopyTranslateService(QObject):
-    result_ready = Signal(str, str, bool)  # (clipboard_text, translated_text, auto_copy)
+    result_ready = Signal(str, str, bool, object)  # (clipboard_text, translated_text, auto_copy, APIError or None)
 
     def __init__(
         self,
@@ -278,7 +279,8 @@ class CopyTranslateService(QObject):
                 t_end = time.perf_counter()
                 total_ms = (t_end - t_start) * 1000
                 log.info(f"Copy-translate performance: clipboard={clipboard_ms:.0f}ms, translation=0ms, total={total_ms:.0f}ms")
-                self.result_ready.emit(text_to_translate, "", False)
+                error = APIError(APIErrorType.UNKNOWN, "Translation service not configured")
+                self.result_ready.emit(text_to_translate, "", False, error)
                 return
 
             # TranslationService owns detection and EN/RU auto-swap policy.
@@ -303,14 +305,8 @@ class CopyTranslateService(QObject):
             # Mark translation completion time
             t_after_translation = time.perf_counter()
 
-            # translate_text may return a plain string (legacy fallback
-            # path) or a TranslationResponse; never stringify a failed object.
-            if isinstance(response, str):
-                translated_text = response
-            elif bool(getattr(response, "success", True)):
-                translated_text = getattr(response, "translated_text", None) or ""
-            else:
-                translated_text = ""
+            translated_text = response.translated_text or ""
+            if not response.success:
                 log.warning(
                     "Copy-translate translation failed: {}",
                     response.error.message,
@@ -335,7 +331,7 @@ class CopyTranslateService(QObject):
             log.info(f"Copy-translate performance: clipboard={clipboard_ms:.0f}ms, translation={translation_ms:.0f}ms, total={total_ms:.0f}ms")
 
             # Emit signal to show overlay from main thread
-            self.result_ready.emit(text_to_translate, translated_text, auto_copy)
+            self.result_ready.emit(text_to_translate, translated_text, auto_copy, response.error)
             log.info("Copy-translate hotkey processed successfully (simulated copy path)")
         except Exception as e:
             log.exception(f"Error in copy-translate hotkey handler: {e}")

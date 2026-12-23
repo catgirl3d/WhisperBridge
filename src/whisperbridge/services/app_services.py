@@ -8,6 +8,7 @@ from loguru import logger
 from PySide6.QtCore import QObject, Slot
 
 from ..core.api_manager import init_api_manager
+from ..core.api_manager.errors import APIError
 from .config_service import config_service
 from .copy_translate_service import CopyTranslateService
 from .hotkey_service import HotkeyService
@@ -61,7 +62,9 @@ class AppServices(QObject):
         if self.hotkey_service:
             self.hotkey_service.stop()
 
-    @Slot(str, str, bool)
-    def on_copy_translate_result(self, clipboard_text: str, translated_text: str, auto_copy: bool):
+    @Slot(str, str, bool, object)
+    def on_copy_translate_result(
+        self, clipboard_text: str, translated_text: str, auto_copy: bool, error: Optional[APIError]
+    ):
         """Brings the result from the hotkey thread to the main one."""
-        self.ui_service.handle_copy_translate(clipboard_text, translated_text, auto_copy)
+        self.ui_service.handle_copy_translate(clipboard_text, translated_text, auto_copy, error)

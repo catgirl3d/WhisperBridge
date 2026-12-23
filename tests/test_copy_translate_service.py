@@ -6,6 +6,8 @@ from whisperbridge.services.copy_translate_service import CopyTranslateService
 from whisperbridge.services.translation_service import TranslationService
 from whisperbridge.utils.translation_utils import TranslationResponse
 
+NOT_CONFIGURED = APIError(APIErrorType.UNKNOWN, "Translation service not configured")
+
 
 def _make_get_setting(values):
     def _get_setting(key):
@@ -80,7 +82,9 @@ def _build_service(qapp, mocker):
     service._notification_service = notification_service
 
     emitted = []
-    service.result_ready.connect(lambda original, translated, auto_copy: emitted.append((original, translated, auto_copy)))
+    service.result_ready.connect(
+        lambda original, translated, auto_copy, error: emitted.append((original, translated, auto_copy, error))
+    )
 
     return SimpleNamespace(
         service=service,
@@ -110,7 +114,7 @@ def test_run_emits_original_text_when_translation_is_unavailable(qapp, mocker):
 
     ctx.service.run()
 
-    assert ctx.emitted == [("selected text", "", False)]
+    assert ctx.emitted == [("selected text", "", False, NOT_CONFIGURED)]
     ctx.translation_service.detect_language_sync.assert_not_called()
     ctx.translation_service.translate_text.assert_not_called()
     assert ctx.hotkey_service.set_paused.call_args_list == [call(True), call(False)]
@@ -131,7 +135,7 @@ def test_run_continues_after_clipboard_poll_read_error(qapp, mocker):
 
     ctx.service.run()
 
-    assert ctx.emitted == [("selected text", "", False)]
+    assert ctx.emitted == [("selected text", "", False, NOT_CONFIGURED)]
     assert ctx.paste.call_count == 3
     ctx.notification_service.error.assert_not_called()
 
@@ -148,7 +152,7 @@ def test_run_continues_after_initial_clipboard_read_error(qapp, mocker):
 
     ctx.service.run()
 
-    assert ctx.emitted == [("selected text", "", False)]
+    assert ctx.emitted == [("selected text", "", False, NOT_CONFIGURED)]
     assert ctx.paste.call_count == 2
     ctx.notification_service.error.assert_not_called()
 
@@ -168,7 +172,7 @@ def test_run_translates_with_auto_swap_and_auto_copy(qapp, mocker):
         ui_source_language="auto",
         ui_target_language="uk",
     )
-    ctx.translation_service.translate_text.return_value = SimpleNamespace(translated_text="Привіт")
+    ctx.translation_service.translate_text.return_value = TranslationResponse(success=True, translated_text="Привіт")
 
     ctx.service.run()
 
@@ -178,7 +182,7 @@ def test_run_translates_with_auto_swap_and_auto_copy(qapp, mocker):
         ui_source_lang="auto",
         ui_target_lang="uk",
     )
-    assert ctx.emitted == [("selected text", "Привіт", True)]
+    assert ctx.emitted == [("selected text", "Привіт", True, None)]
     assert ctx.controller.method_calls == [
         call.press(ctx.ctrl_key),
         call.press(ctx.c_key),
@@ -201,8 +205,8 @@ def test_run_translates_and_emits_result_without_auto_copy(qapp, mocker):
             "clipboard_poll_timeout_ms": 200,
         }
     )
-    ctx.translation_service.translate_text.return_value = SimpleNamespace(
-        translated_text="Переклад"
+    ctx.translation_service.translate_text.return_value = TranslationResponse(
+        success=True, translated_text="Переклад"
     )
 
     ctx.service.run()
@@ -212,7 +216,7 @@ def test_run_translates_and_emits_result_without_auto_copy(qapp, mocker):
         ui_source_lang="auto",
         ui_target_lang="uk",
     )
-    assert ctx.emitted == [("selected text", "Переклад", False)]
+    assert ctx.emitted == [("selected text", "Переклад", False, None)]
 
 
 def test_run_never_stringifies_failed_translation_response(qapp, mocker):
@@ -231,7 +235,7 @@ def test_run_never_stringifies_failed_translation_response(qapp, mocker):
 
     ctx.service.run()
 
-    assert ctx.emitted == [("selected text", "", False)]
+    assert ctx.emitted == [("selected text", "", False, APIError(APIErrorType.AUTHENTICATION, "invalid api key"))]
 
 
 def test_run_reports_copy_simulation_error_without_result_and_resumes_hotkeys(qapp, mocker):
@@ -342,12 +346,12 @@ def test_empty_translation_disables_auto_copy_to_protect_clipboard(qapp, mocker)
             "auto_copy_translated": True,
         }
     )
-    ctx.translation_service.translate_text.return_value = SimpleNamespace(
+    ctx.translation_service.translate_text.return_value = TranslationResponse(
         success=True,
         translated_text="",
     )
 
     ctx.service.run()
 
-    assert ctx.emitted == [("selected text", "", False)]
+    assert ctx.emitted == [("selected text", "", False, None)]
     assert ctx.service._running is False

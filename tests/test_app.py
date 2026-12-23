@@ -10,6 +10,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QSystemTrayIcon
 from pynput.keyboard import KeyCode
 
+from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.core.updater import Update
 from whisperbridge.services import app_services, hotkey_service, notification_service, ui_service
 from whisperbridge.services.config_service import config_service
@@ -97,7 +98,9 @@ def test_ocr_hotkey_starts_the_selection(start_app, qtbot, mocker):
 
 
 def test_copy_translate_hotkey_opens_a_window_with_the_result(start_app, qtbot, monkeypatch):
-    monkeypatch.setattr(CopyTranslateService, "_execute", lambda self: self.result_ready.emit("hello", "привет", False))
+    monkeypatch.setattr(
+        CopyTranslateService, "_execute", lambda self: self.result_ready.emit("hello", "привет", False, None)
+    )
     app = start_app(copy_translate_hotkey="ctrl+shift+c")
 
     press(app, CTRL, SHIFT, ord("C"))
@@ -105,6 +108,21 @@ def test_copy_translate_hotkey_opens_a_window_with_the_result(start_app, qtbot, 
     qtbot.waitUntil(lambda: is_open(app, "copy_translate"), timeout=2000)
     view = app.services.ui_service.overlay_windows["copy_translate"].view
     assert (view.original_text.toPlainText(), view.translated_text.toPlainText()) == ("hello", "привет")
+
+
+def test_failed_copy_translate_is_named_in_the_window(start_app, qtbot, monkeypatch):
+    error = APIError(APIErrorType.TIMEOUT, "Request timed out.")
+    monkeypatch.setattr(
+        CopyTranslateService, "_execute", lambda self: self.result_ready.emit("hello", "", False, error)
+    )
+    app = start_app(copy_translate_hotkey="ctrl+shift+c", openai_api_key="sk-" + "a" * 48)
+
+    press(app, CTRL, SHIFT, ord("C"))
+
+    qtbot.waitUntil(lambda: is_open(app, "copy_translate"), timeout=2000)
+    view = app.services.ui_service.overlay_windows["copy_translate"].view
+    assert view.status_label.text() == "Request timed out"
+    assert view.original_text.toPlainText() == "hello"
 
 
 def test_ocr_switch_updates_the_tray_menu(start_app):
