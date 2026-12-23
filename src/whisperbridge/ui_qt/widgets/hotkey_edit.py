@@ -15,6 +15,8 @@ class HotkeyEdit(QLineEdit):
         super().__init__(parent)
         self.setReadOnly(True)
         self.setPlaceholderText("Click and press keys...")
+        self._recording = False
+        self._temp_original_hotkey = ""
         self._set_style()
 
     def _set_style(self):
@@ -96,6 +98,7 @@ class HotkeyEdit(QLineEdit):
         return [name for modifier, name in names if modifiers & modifier]
 
     def clear_hotkey(self):
+        self._recording = False
         self.setText("")
         self.clearFocus()
 
@@ -116,8 +119,8 @@ class HotkeyEdit(QLineEdit):
         logger.debug("HotkeyEdit: Focus lost, resuming global hotkeys")
         
         # If we lost focus without pressing any non-modifier keys
-        if getattr(self, '_recording', False):
-            self.setText(getattr(self, '_temp_original_hotkey', ""))
+        if self._recording:
+            self.setText(self._temp_original_hotkey)
             self._recording = False
             
         self._set_hotkeys_paused(False)

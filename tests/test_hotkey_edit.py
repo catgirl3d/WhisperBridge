@@ -71,3 +71,18 @@ def test_field_works_before_the_services_are_created(form, qt_app):
     form.neighbour.setFocus()
 
     assert form.edit.text() == "ctrl+shift+q"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Delete],
+    ids=["escape", "backspace", "delete"],
+)
+def test_clear_keys_empty_the_field_and_resume_the_hotkeys(form, qt_app, key):
+    form.edit.setFocus()
+
+    QTest.keyClick(form.edit, key)
+
+    assert form.edit.text() == ""
+    assert not form.edit.hasFocus()
+    assert qt_app.services.hotkey_service.set_paused.call_args_list == [call(True), call(False)]

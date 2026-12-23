@@ -62,6 +62,9 @@ class HotkeyService:
 
     def register_hotkey(self, combination: str, callback: Callable[[], None]) -> bool:
         """Validate and register an application hotkey."""
+        if not combination:  # cleared by the user
+            return False
+
         with self._lock:
             try:
                 is_valid, error = KeyboardUtils.validate_hotkey(combination)
