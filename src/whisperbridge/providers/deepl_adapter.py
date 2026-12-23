@@ -4,6 +4,7 @@ DeepL translation adapter for WhisperBridge.
 Provides OpenAI-compatible surface for DeepL translation API.
 """
 
+import functools
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
@@ -12,6 +13,9 @@ from loguru import logger
 from ..core.config import get_deepl_identifier
 
 __all__ = ["DeepLClientAdapter"]
+
+# Loading the certificates takes about 0.5 s
+_get_ssl_context = functools.cache(httpx.create_ssl_context)
 
 
 def _normalize_lang_code(code: Optional[str]) -> Optional[str]:
@@ -70,9 +74,6 @@ class DeepLClientAdapter:
             if (msg.get("role") or "").strip().lower() == "user":
                 parts.append(str(msg.get("content", "")))
         text = "\n".join([p for p in parts if p]).strip()
-        if not text:
-            # Ensure non-empty text
-            text = ""
 
         # Language params
         target_lang = _normalize_lang_code(kwargs.get("target_lang"))
@@ -96,7 +97,8 @@ class DeepLClientAdapter:
             data["source_lang"] = source_lang
 
         try:
-            with httpx.Client(timeout=self._timeout) as client:
+            # A new client for every request notices when the user turns a system proxy on or off
+            with httpx.Client(timeout=self._timeout, verify=_get_ssl_context()) as client:
                 resp = client.post(f"{self._base_url}/v2/translate", headers=headers, data=data)
                 resp.raise_for_status()
                 payload = resp.json()
