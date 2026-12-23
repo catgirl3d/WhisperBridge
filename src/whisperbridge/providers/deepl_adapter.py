@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import httpx
-from loguru import logger
 from ..core.config import get_deepl_identifier
 
 __all__ = ["DeepLClientAdapter"]
@@ -96,18 +95,14 @@ class DeepLClientAdapter:
         if source_lang:
             data["source_lang"] = source_lang
 
-        try:
-            # A new client for every request notices when the user turns a system proxy on or off
-            with httpx.Client(timeout=self._timeout, verify=_get_ssl_context()) as client:
-                resp = client.post(f"{self._base_url}/v2/translate", headers=headers, data=data)
-                resp.raise_for_status()
-                payload = resp.json()
-            translations = payload.get("translations") or []
-            translated_text = translations[0].get("text", "") if translations else ""
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=translated_text))])
-        except Exception as e:
-            logger.error(f"DeepL API request failed: {e}")
-            raise
+        # A new client for every request notices when the user turns a system proxy on or off
+        with httpx.Client(timeout=self._timeout, verify=_get_ssl_context()) as client:
+            resp = client.post(f"{self._base_url}/v2/translate", headers=headers, data=data)
+            resp.raise_for_status()
+            payload = resp.json()
+        translations = payload.get("translations") or []
+        translated_text = translations[0].get("text", "") if translations else ""
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=translated_text))])
 
     def _list_models(self) -> Any:
         # DeepL has no models; return a single pseudo-model for compatibility
