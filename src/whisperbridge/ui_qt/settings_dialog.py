@@ -34,8 +34,7 @@ from ..core.config import (
     BUILD_OCR_ENABLED,
     OPENAI_REASONING_EFFORT_OPTIONS,
     Settings,
-    requires_model_selection,
-    supports_stylist,
+    is_llm_provider,
     validate_api_key_format,
 )
 from ..core.provider_catalog import APIProvider
@@ -499,14 +498,14 @@ class SettingsDialog(QDialog, SettingsObserver):
         self.api_key_label.setText(f"{APIProvider(provider).label} API Key:")
 
         for field, visible in (
-            (self.model_combo, requires_model_selection(provider)),
+            (self.model_combo, is_llm_provider(provider)),
             (self.openai_reasoning_effort_combo, provider == "openai"),
             (self.openai_vision_model_combo, provider == "openai"),
             (self.google_vision_model_edit, provider == "google"),
             (self.deepl_plan_combo, provider == "deepl"),
         ):
             self._model_form.setRowVisible(field, visible)
-        self.tab_widget.setTabVisible(self.tab_widget.indexOf(self._stylist_tab), supports_stylist(provider))
+        self.tab_widget.setTabVisible(self.tab_widget.indexOf(self._stylist_tab), is_llm_provider(provider))
 
         self.model_combo.setEditText(config_service.get_setting(f"{provider}_model") or "")
         self._load_models()
@@ -519,7 +518,7 @@ class SettingsDialog(QDialog, SettingsObserver):
         self.openai_vision_model_combo.setEnabled(bool(api_key))
         self.google_vision_model_edit.setEnabled(bool(api_key))
 
-        if not requires_model_selection(provider):
+        if not is_llm_provider(provider):
             self._model_form.setRowVisible(self.model_status_label, False)
         elif not api_key:
             self._show_model_list([], "No API key configured")

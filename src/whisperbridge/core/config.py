@@ -377,16 +377,6 @@ def is_llm_provider(provider: str) -> bool:
     return (provider or "").strip().lower() in ("openai", "google")
 
 
-def requires_model_selection(provider: str) -> bool:
-    """Return True if provider requires explicit model selection in UI and API calls."""
-    return is_llm_provider(provider)
-
-
-def supports_stylist(provider: str) -> bool:
-    """Return True if provider supports Text Stylist feature."""
-    return is_llm_provider(provider)
-
-
 def get_config_path() -> Path:
     """Get the configuration directory path."""
     return Path.home() / ".whisperbridge"

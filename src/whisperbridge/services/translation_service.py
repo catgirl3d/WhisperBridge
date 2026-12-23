@@ -22,7 +22,7 @@ from ..utils.translation_utils import (
     format_style_prompt,
     parse_gpt_response,
 )
-from ..core.config import get_deepl_identifier, requires_model_selection, is_llm_provider
+from ..core.config import get_deepl_identifier, is_llm_provider
 
 
 class TranslationService:
@@ -66,7 +66,7 @@ class TranslationService:
             raise ValueError("API provider is not configured in settings.")
 
         # Providers without model selection (e.g., DeepL) use fixed identifier
-        if not requires_model_selection(str(provider)):
+        if not is_llm_provider(str(provider)):
             return get_deepl_identifier()
 
         model_setting_key = f"{provider.lower()}_model"
