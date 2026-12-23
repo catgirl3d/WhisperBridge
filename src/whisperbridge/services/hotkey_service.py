@@ -255,40 +255,6 @@ class HotkeyService:
             return 91
         return None
 
-    def reload_hotkeys(self) -> bool:
-        """Rebuild VK mappings and restart the listener."""
-        with self._lock:
-            if not self._running:
-                return False
-
-            try:
-                self._do_cleanup()
-                self._running = False
-                self._register_all_hotkeys()
-
-                if not self._vk_hotkeys:
-                    logger.warning("No valid hotkeys to reload")
-                    return False
-
-                self._listener = keyboard.Listener(
-                    on_press=self._on_press_raw,
-                    on_release=self._on_release_raw,
-                )
-                self._listener.start()
-                self._running = True
-
-                logger.info("Hotkeys reloaded (VK-based)")
-                return True
-            except Exception as e:
-                logger.error(f"Failed to reload hotkeys: {e}")
-                self._running = False
-                self._do_cleanup()
-                return False
-
-    def is_running(self) -> bool:
-        """Check if the hotkey service is running."""
-        return self._running
-
     def __del__(self):
         """Ensure listener cleanup during object destruction."""
         if getattr(self, "_running", False) or getattr(self, "_listener", None):

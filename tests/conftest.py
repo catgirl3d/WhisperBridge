@@ -8,6 +8,7 @@ Note: Python path is configured via pyproject.toml's pythonpath setting.
 import logging
 import tempfile
 from pathlib import Path
+from weakref import WeakSet
 
 import keyring
 import pytest
@@ -43,6 +44,7 @@ def isolated_user_data(tmp_path, monkeypatch):
     monkeypatch.setattr(keyring, "delete_password", delete_password)
     monkeypatch.setattr("whisperbridge.core.config.get_config_path", lambda: tmp_path / ".whisperbridge")
     monkeypatch.setattr(config_service, "_settings", None)
+    monkeypatch.setattr(config_service, "_observers", WeakSet())  # windows and apps left over by earlier tests
     return stored_keys
 
 

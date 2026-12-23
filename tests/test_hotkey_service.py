@@ -157,28 +157,25 @@ def test_pause_skips_queued_callback(hotkey_service, mocker, monkeypatch):
     callback.assert_not_called()
 
 
-def test_reload_without_resolvable_hotkeys_resets_running_state(hotkey_service, mocker, monkeypatch):
+def test_start_without_resolvable_hotkeys_does_not_listen(hotkey_service, mocker, monkeypatch):
+    monkeypatch.setattr(KeyboardUtils, "get_platform", lambda: "windows")
     monkeypatch.setattr(KeyboardUtils, "get_vks_for_hotkey", lambda _: set())
-    hotkey_service._running = True
-    hotkey_service._listener = mocker.Mock()
+    listener = mocker.patch.object(hotkey_module.keyboard, "Listener")
+    assert hotkey_service.register_hotkey("ctrl+shift+a", mocker.Mock())
 
-    assert not hotkey_service.reload_hotkeys()
-    assert not hotkey_service.is_running()
-    assert hotkey_service._listener is None
+    assert not hotkey_service.start()
+    listener.assert_not_called()
 
 
-def test_reload_listener_failure_cleans_up(hotkey_service, mocker, monkeypatch):
+def test_start_listener_failure_cleans_up(hotkey_service, mocker, monkeypatch):
     monkeypatch.setattr(KeyboardUtils, "get_platform", lambda: "windows")
     monkeypatch.setattr(KeyboardUtils, "get_vks_for_hotkey", lambda _: {16, 17, 65})
     hotkey_service.register_hotkey("ctrl+shift+a", mocker.Mock())
-    hotkey_service._running = True
-    hotkey_service._listener = mocker.Mock()
     new_listener = mocker.Mock()
     new_listener.start.side_effect = RuntimeError("listener failed")
     mocker.patch.object(hotkey_module.keyboard, "Listener", return_value=new_listener)
 
-    assert not hotkey_service.reload_hotkeys()
-    assert not hotkey_service.is_running()
+    assert not hotkey_service.start()
     assert hotkey_service._listener is None
 
 
@@ -188,23 +185,30 @@ def test_hotkey_set_after_a_start_without_hotkeys_works_without_a_restart(ui, mo
 
     mocker.patch.object(app_services, "UIService", return_value=ui)
     mocker.patch.object(app_services, "init_api_manager")
-    mocker.patch.object(hotkey_module.keyboard, "Listener")
+    listeners = []
+
+    def new_listener(**_):
+        listeners.append(mocker.Mock())
+        return listeners[-1]
+
+    mocker.patch.object(hotkey_module.keyboard, "Listener", side_effect=new_listener)
     names = ("translate_hotkey", "quick_translate_hotkey", "copy_translate_hotkey")
     config_service.update_settings(dict.fromkeys(names, ""))
     services = app_services.AppServices(app=mocker.Mock())
     on_quick_translate = mocker.Mock()
     services.setup_services(mocker.Mock(), on_quick_translate, mocker.Mock())
-    assert not services.hotkey_service.is_running()
+    assert listeners == []
 
     config_service.set_setting("quick_translate_hotkey", "ctrl+shift+q")
     services.reload_hotkeys()
 
-    assert services.hotkey_service.is_running()
+    assert [listener.stop.called for listener in listeners] == [False]
     assert services.hotkey_service._hotkeys == {"ctrl+shift+q": on_quick_translate}
 
     config_service.set_setting("quick_translate_hotkey", "ctrl+shift+w")
     services.reload_hotkeys()
+    assert [listener.stop.called for listener in listeners] == [True, False]
     assert services.hotkey_service._hotkeys == {"ctrl+shift+w": on_quick_translate}
 
     services.stop_hotkeys()
-    assert not services.hotkey_service.is_running()
+    assert [listener.stop.called for listener in listeners] == [True, True]

@@ -51,13 +51,10 @@ class AppServices(QObject):
 
     def reload_hotkeys(self):
         """Register the hotkeys from the settings and (re)start listening."""
+        self.hotkey_service.stop()
         self.hotkey_service.clear_hotkeys()
         self.hotkey_service.register_application_hotkeys(config_service=config_service, **self._hotkey_callbacks)
-        if self.hotkey_service.is_running():
-            started = self.hotkey_service.reload_hotkeys()
-        else:
-            started = self.hotkey_service.start()
-        if not started:
+        if not self.hotkey_service.start():
             logger.warning("Hotkeys are not active")
 
     def stop_hotkeys(self):
