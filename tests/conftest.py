@@ -8,8 +8,33 @@ Note: Python path is configured via pyproject.toml's pythonpath setting.
 import logging
 from pathlib import Path
 
+import keyring
 import pytest
+from keyring.errors import PasswordDeleteError
 from loguru import logger
+
+
+@pytest.fixture(autouse=True)
+def isolated_user_data(tmp_path, monkeypatch):
+    """Keep every test away from the developer's real settings.json and stored API keys.
+
+    Returns the in-memory key store as a {key_name: value} dict.
+    """
+    from whisperbridge.services.config_service import config_service
+
+    stored_keys = {}
+
+    def delete_password(service, name):
+        if name not in stored_keys:
+            raise PasswordDeleteError(service)
+        del stored_keys[name]
+
+    monkeypatch.setattr(keyring, "get_password", lambda service, name: stored_keys.get(name))
+    monkeypatch.setattr(keyring, "set_password", lambda service, name, value: stored_keys.__setitem__(name, value))
+    monkeypatch.setattr(keyring, "delete_password", delete_password)
+    monkeypatch.setattr("whisperbridge.core.config.get_config_path", lambda: tmp_path / ".whisperbridge")
+    monkeypatch.setattr(config_service, "_settings", None)
+    return stored_keys
 
 
 @pytest.fixture(scope="session")

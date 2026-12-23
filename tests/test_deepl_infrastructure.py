@@ -14,7 +14,7 @@ pytestmark = pytest.mark.integration
 def require_deepl_credential():
     """Prevent every integration test from making unauthenticated requests."""
     if not ConfigService().get_setting("deepl_api_key"):
-        pytest.skip("DeepL API key not configured")
+        pytest.skip("Set the DEEPL_API_KEY environment variable to run")
 
 
 def _configured_adapter():
