@@ -5,7 +5,7 @@ Enhanced language detection with homoglyph handling and confidence scoring.
 
 import re
 from dataclasses import dataclass
-from typing import Optional, Dict, Tuple, List
+from typing import Optional, Dict, List
 
 
 @dataclass

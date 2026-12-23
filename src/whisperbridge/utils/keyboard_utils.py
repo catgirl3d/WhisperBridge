@@ -6,7 +6,7 @@ converting between different formats, and validating hotkey strings.
 """
 
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Optional, Set, Tuple
 
 from loguru import logger
 
