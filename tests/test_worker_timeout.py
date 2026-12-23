@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QMessageBox
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.ocr_service import OCRResult
-from whisperbridge.services.translation_service import TranslationService
+from whisperbridge.services.translation_service import TranslationResponse, TranslationService
 from whisperbridge.ui_qt.overlay_window import OverlayWindow
 from whisperbridge.ui_qt.workers import (
     ApiTestWorker,
@@ -26,7 +26,6 @@ from whisperbridge.ui_qt.workers import (
     TranslationWorker,
     start_qt_worker,
 )
-from whisperbridge.utils.translation_utils import TranslationResponse
 
 
 class ManualCompletionWorker(BaseWorker):

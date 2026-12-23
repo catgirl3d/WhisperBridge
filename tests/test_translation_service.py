@@ -41,7 +41,10 @@ def sent_messages(provider):
 
 
 def from_to(source, target, text):
-    return f"Translate the following text from {source} to {target}.\n\nText to translate:\n{text}\n"
+    return (
+        f"Translate the following text from {source} to {target}.\n"
+        f"Return only the translated text.\n\nText to translate:\n{text}\n"
+    )
 
 
 @pytest.mark.parametrize("auto_swap, text, source, target, expected", [
@@ -72,6 +75,7 @@ def test_text_without_letters_is_translated_from_an_unnamed_language(provider):
         {"role": "user", "content": (
             "Translate the following text to de.\n"
             "If the source language is already de, return the original text unchanged.\n"
+            "Return only the translated text.\n"
             "\n"
             "Text to translate:\n"
             "12345 !!\n"
@@ -113,48 +117,28 @@ def test_deepl_gets_the_bare_text_and_the_languages(provider, text, source, targ
     assert parse_qs(provider.requests[0].body) == form
 
 
-@pytest.mark.parametrize("answer, expected", [
-    ("  padded \n", "padded"),
-    ('"quoted"', "quoted"),
-    ("'single'", "single"),
-    ("Translation: x", "x"),
-    ("Here's the translation: x", "x"),
-    (None, ""),
-    ('"Yes" or "no"', '"Yes" or "no"'),
-    ("'Yes' or 'no'", "'Yes' or 'no'"),
-    ('"He said "hi" and left"', 'He said "hi" and left'),
-    ("'It's fine'", "It's fine"),
-    ('"It\'s fine"', "It's fine"),
-    ("'Don't' means 'do not'", "'Don't' means 'do not'"),
-    ('""', ""),
-    ('"', '"'),
-    ('say "hi"', 'say "hi"'),
-    ("'The dogs' bowl isn't empty'", "The dogs' bowl isn't empty"),
-    ('"two\nlines"', "two\nlines"),
-    ('"Да" или "нет"', '"Да" или "нет"'),
-    ('"She wrote "...", then left"', 'She wrote "...", then left'),
-    ('" x "', "x"),
-])
-def test_model_answer_is_cleaned(provider, answer, expected):
-    provider.answer = answer
-
-    response = translate(ENGLISH)
-
-    assert (response.success, response.translated_text) == (True, expected)
-
-
+@pytest.mark.parametrize("name", ["openai", "deepl"])
 @pytest.mark.parametrize("answer, expected", [
     ("  padded \n", "padded"),
     ('"quoted"', '"quoted"'),
     ("Translation: x", "Translation: x"),
 ])
-def test_deepl_answer_is_only_trimmed(provider, answer, expected):
-    config_service.update_settings({"api_provider": "deepl"})
+def test_answer_is_only_trimmed(provider, name, answer, expected):
+    """Quotes and words around the text may belong to it."""
+    config_service.update_settings({"api_provider": name})
     provider.answer = answer
 
     response = translate(ENGLISH)
 
     assert (response.success, response.translated_text) == (True, expected)
+
+
+def test_missing_answer_is_an_empty_text(provider):
+    provider.answer = None
+
+    response = translate(ENGLISH)
+
+    assert (response.success, response.translated_text) == (True, "")
 
 
 @pytest.mark.parametrize("style_name, style_prompt", [(" formal ", "Make it formal."), ("Gone", "Make it plain.")])
@@ -180,12 +164,12 @@ def test_style_request_for_text_without_letters_names_no_language(provider):
     ]
 
 
-def test_restyled_answer_is_cleaned(provider):
-    provider.answer = ' Translation: "x" \n'
+def test_restyled_answer_is_only_trimmed(provider):
+    provider.answer = ' "Good day." \n'
 
     response = style(ENGLISH)
 
-    assert (response.success, response.translated_text) == (True, "x")
+    assert (response.success, response.translated_text) == (True, '"Good day."')
 
 
 @pytest.mark.parametrize("styles, message", [

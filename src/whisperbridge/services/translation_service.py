@@ -1,20 +1,27 @@
 """Translates and restyles text with the provider chosen in the settings."""
 
+from dataclasses import dataclass
 from typing import Optional
 
 from loguru import logger
 
 from ..core.api_manager import get_api_manager
-from ..core.api_manager.errors import classify_error
+from ..core.api_manager.errors import APIError, classify_error
 from ..core.config import is_llm_provider
 from ..utils.language_utils import detect_language
-from ..utils.translation_utils import TranslationResponse, parse_gpt_response
 from .config_service import config_service
 
 STYLE_LANGUAGE_POLICY = """Important language policy:
 - Detect the input language and return the rewritten text in the same language.
 - Do not translate into another language.
 - Output only the rewritten text without explanations."""
+
+
+@dataclass
+class TranslationResponse:
+    success: bool
+    translated_text: str = ""
+    error: Optional[APIError] = None
 
 
 class TranslationService:
@@ -38,7 +45,7 @@ class TranslationService:
                 translated = self._ask_model(settings.system_prompt, self._translation_prompt(text, source, target))
             else:
                 # DeepL takes the bare text
-                translated = self._send([{"role": "user", "content": text}], source_lang=source, target_lang=target).strip()
+                translated = self._send([{"role": "user", "content": text}], source_lang=source, target_lang=target)
             return TranslationResponse(success=True, translated_text=translated)
         except Exception as e:
             logger.error(f"Translation failed: {e}")
@@ -76,8 +83,9 @@ class TranslationService:
             )
         else:
             task = f"Translate the following text from {source} to {target}."
+        # In the request itself, because the system prompt can be changed in the settings.
         # No "Translation:" at the end, or the model would repeat it in the answer
-        return f"{task}\n\nText to translate:\n{text}\n"
+        return f"{task}\nReturn only the translated text.\n\nText to translate:\n{text}\n"
 
     @staticmethod
     def _style_prompt(style_name: str) -> str:
@@ -96,15 +104,14 @@ class TranslationService:
 
     def _ask_model(self, system_prompt: str, user_prompt: str) -> str:
         settings = config_service.get_settings()
-        answer = self._send(
+        return self._send(
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             model_hint=getattr(settings, f"{settings.api_provider}_model"),
         )
-        return parse_gpt_response(answer)
 
     def _send(self, messages: list[dict], **kwargs) -> str:
         response, _ = self._api_manager.make_translation_request(messages=messages, **kwargs)
-        return self._api_manager.extract_text_from_response(response)
+        return self._api_manager.extract_text_from_response(response).strip()
 
 
 _translation_service: Optional[TranslationService] = None

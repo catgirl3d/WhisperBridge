@@ -15,9 +15,9 @@ from whisperbridge.core.updater import Update
 from whisperbridge.services import app_services, copy_translate_service, hotkey_service, notification_service, ui_service
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.copy_translate_service import CopyTranslateService
+from whisperbridge.services.translation_service import TranslationResponse
 from whisperbridge.ui_qt import app as app_module
 from whisperbridge.ui_qt import tray
-from whisperbridge.utils.translation_utils import TranslationResponse
 
 CTRL, ALT, SHIFT = 17, 18, 16
 INFO = QSystemTrayIcon.MessageIcon.Information

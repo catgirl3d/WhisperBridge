@@ -102,8 +102,8 @@ class TestWorkers:
 
     def test_translation_worker_success(self, qapp, mocker):
         """Test TranslationWorker translates text and emits finished signal."""
+        from whisperbridge.services.translation_service import TranslationResponse
         from whisperbridge.ui_qt.workers import TranslationWorker
-        from whisperbridge.utils.translation_utils import TranslationResponse
 
         mock_get_service = mocker.patch('whisperbridge.services.translation_service.get_translation_service')
         mock_service = Mock()
@@ -127,8 +127,8 @@ class TestWorkers:
 
     def test_style_worker_success(self, qapp, mocker):
         """Test StyleWorker rewrites text and emits finished signal."""
+        from whisperbridge.services.translation_service import TranslationResponse
         from whisperbridge.ui_qt.workers import StyleWorker
-        from whisperbridge.utils.translation_utils import TranslationResponse
 
         mock_get_service = mocker.patch('whisperbridge.services.translation_service.get_translation_service')
         mock_service = Mock()
@@ -152,8 +152,8 @@ class TestWorkers:
     @pytest.mark.parametrize("worker_name, method", [("TranslationWorker", "translate_text"), ("StyleWorker", "style_text")])
     def test_failed_response_passes_its_message_on(self, qapp, mocker, worker_name, method):
         """The service reports API errors in the response, without raising."""
+        from whisperbridge.services.translation_service import TranslationResponse
         from whisperbridge.ui_qt import workers
-        from whisperbridge.utils.translation_utils import TranslationResponse
 
         service = mocker.patch("whisperbridge.services.translation_service.get_translation_service").return_value
         getattr(service, method).return_value = TranslationResponse(

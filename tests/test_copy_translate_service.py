@@ -10,8 +10,7 @@ from pynput.keyboard import Controller
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services import copy_translate_service
 from whisperbridge.services.config_service import config_service
-from whisperbridge.services.translation_service import TranslationService
-from whisperbridge.utils.translation_utils import TranslationResponse
+from whisperbridge.services.translation_service import TranslationResponse, TranslationService
 
 SHIFT, CTRL, ALT, C, J, F8 = 0x10, 0x11, 0x12, 0x43, 0x4A, 0x77
 NOTHING_COPIED = "Copy-translate: no text was copied"

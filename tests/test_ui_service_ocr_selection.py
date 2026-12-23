@@ -10,8 +10,8 @@ from whisperbridge.services import ui_service
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.ocr_service import OCRResult
 from whisperbridge.services.screen_capture_service import CaptureResult, ScreenCaptureService
+from whisperbridge.services.translation_service import TranslationResponse
 from whisperbridge.utils.screen_utils import Rectangle
-from whisperbridge.utils.translation_utils import TranslationResponse
 
 DESKTOP = Rectangle(-200, 0, 400, 200)
 SELECTION = QRect(-120, 50, 300, 80)
