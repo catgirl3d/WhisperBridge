@@ -222,6 +222,9 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
     def show_overlay(self, original_text: str = "", translated_text: str = "", error: Optional[APIError] = None):
         """Show the overlay with specified content."""
+        # Merely reopening the window (no text, no error) leaves the running request alone
+        if (original_text or error) and self._translation_start_time is not None:
+            self._cancel_active_request()  # its answer belongs to the text that is replaced now
         for box in self.findChildren(QMessageBox):  # the error of the previous result
             box.close()
 

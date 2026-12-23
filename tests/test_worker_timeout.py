@@ -156,6 +156,56 @@ class TestQtIntegration:
         qtbot.waitUntil(lambda: view.translated_text.toPlainText() == "two translated", timeout=2000)
         assert overlay.findChildren(QMessageBox) == []
 
+    @pytest.fixture
+    def running_request(self, overlay, mocker):
+        """The window waits for the translation of "old text"; set the returned event to let the answer come."""
+        config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
+        started, release = threading.Event(), threading.Event()
+
+        def translate(_text, **_):
+            started.set()
+            release.wait(5)
+            return Mock(success=True, translated_text="old translation")
+
+        service = mocker.patch("whisperbridge.services.translation_service.get_translation_service").return_value
+        service.translate_text = translate
+        overlay.show_overlay("old text", "")
+        overlay.view.translate_btn.click()
+        assert started.wait(1.0)
+        yield release
+        release.set()
+
+    @pytest.mark.parametrize(
+        ("result", "status"),
+        [
+            (("new text", "new translation"), "Completed"),
+            (("", "", APIError(APIErrorType.TIMEOUT, "details")), "Request timed out"),
+        ],
+    )
+    def test_answer_for_the_previous_text_does_not_appear_next_to_a_new_result(
+        self, qtbot, overlay, running_request, result, status
+    ):
+        """OCR and copy-translate reuse a window in which the user may have just pressed Translate."""
+        thread, view = overlay._worker.thread(), overlay.view
+
+        overlay.show_overlay(*result)
+        running_request.set()
+        assert thread.wait(2000)
+        qtbot.wait(50)
+
+        assert (view.original_text.toPlainText(), view.translated_text.toPlainText()) == result[:2]
+        assert view.status_label.text() == status
+        assert view.translate_btn.text() == "  Translate"
+        assert not overlay._loading_timer.isActive()
+
+    def test_reopened_window_still_gets_the_answer(self, qtbot, overlay, running_request):
+        overlay.dismiss()
+        overlay.show_overlay()
+
+        running_request.set()
+
+        qtbot.waitUntil(lambda: overlay.view.translated_text.toPlainText() == "old translation", timeout=2000)
+
     def test_cancel_at_the_moment_the_request_finishes(self, qtbot, overlay):
         """The worker is deleted in its own thread before the window hears of the result."""
         overlay._translation_start_time = time.time()
