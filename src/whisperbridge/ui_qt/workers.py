@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Qt
 
 from ..core import updater
 from ..core.api_manager import get_api_manager
-from ..core.api_manager.errors import classify_error
+from ..core.api_manager.errors import APIErrorType, classify_error
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import config_service
 from ..services.notification_service import get_notification_service
@@ -116,7 +116,10 @@ class ApiTestWorker(QObject):
                 )
                 error = "" if models else "No models available for this API key"
         except Exception as e:
-            error = classify_error(e).message
+            api_error = classify_error(e)
+            error = api_error.message
+            if api_error.error_type in (APIErrorType.NETWORK, APIErrorType.TIMEOUT):
+                error = f"{api_error.error_type.value}: {error}"  # the reason alone is too technical
             logger.exception(f"Test of the {self.provider} key failed: {error}")
         self.finished.emit(not error, error)
 

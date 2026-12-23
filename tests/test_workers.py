@@ -210,8 +210,23 @@ def test_api_test_says_why_the_key_was_rejected(qapp, provider, name, key):
 
 
 def test_api_test_says_that_there_is_no_connection(qapp, no_internet, loguru_caplog):
-    assert result_of(ApiTestWorker("openai", OPENAI_KEY, "free")) == (False, NO_INTERNET)
-    assert f"Test of the openai key failed: {NO_INTERNET}" in loguru_caplog.text
+    assert result_of(ApiTestWorker("openai", OPENAI_KEY, "free")) == (False, f"Network error: {NO_INTERNET}")
+    assert f"Test of the openai key failed: Network error: {NO_INTERNET}" in loguru_caplog.text
+
+
+def test_api_test_says_that_there_was_no_answer(qapp, provider, mocker):
+    mocker.patch.object(httpx.HTTPTransport, "handle_request", side_effect=httpx.ReadTimeout("The read operation timed out"))
+
+    result = result_of(ApiTestWorker("openai", OPENAI_KEY, "free"))
+
+    assert result == (False, "Request timed out: The read operation timed out")
+
+
+def test_api_test_leaves_the_words_of_the_provider_alone(qapp, provider):
+    """The provider answered and said why it refused: a name of ours would add nothing."""
+    provider.status, provider.error = 429, {"message": "You exceeded your current quota", "code": "insufficient_quota"}
+
+    assert result_of(ApiTestWorker("openai", OPENAI_KEY, "free")) == (False, "You exceeded your current quota")
 
 
 def test_model_list_logs_why_it_failed(qapp, no_internet, loguru_caplog):

@@ -292,7 +292,7 @@ def test_log_names_the_reason_of_a_failed_connection(provider, mocker, loguru_ca
     mocker.patch("time.sleep")
 
     assert translate(ENGLISH).error == APIError(APIErrorType.NETWORK, reason)
-    assert f"API request failed: network - {reason}" in [record.message for record in loguru_caplog.records]
+    assert f"API request failed: Network error - {reason}" in [record.message for record in loguru_caplog.records]
 
 
 @pytest.mark.parametrize("request_text", [translate, style])

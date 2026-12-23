@@ -28,15 +28,6 @@ from .workers import StyleWorker, TranslationWorker
 
 API_STATE_SETTINGS = ("api_provider", "openai_api_key", "google_api_key", "deepl_api_key")
 
-# Errors that need no further explanation
-ERROR_STATUS = {
-    APIErrorType.QUOTA_EXCEEDED: "Quota exceeded",
-    APIErrorType.RATE_LIMIT: "Rate limit exceeded",
-    APIErrorType.TIMEOUT: "Request timed out",
-    APIErrorType.NETWORK: "Network error",
-    APIErrorType.SERVER_ERROR: "Server error",
-}
-
 EMPTY_RESPONSE_STATUS = "Model returned empty response"
 
 
@@ -378,9 +369,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
     def _show_error(self, error: APIError, elapsed: str = ""):
         """Name the error in the status; explain the ones without a name of their own in a message box."""
-        status = ERROR_STATUS.get(error.error_type)
-        self.view.set_status((status or "Failed") + elapsed, "error")
-        if status is None:
+        self.view.set_status(error.error_type.value + elapsed, "error")
+        if error.error_type == APIErrorType.UNKNOWN:
             # Not exec(): hotkeys keep working while the box is open and may open other windows
             box = QMessageBox(QMessageBox.Icon.Warning, "Request failed", error.message, parent=self)
             box.setTextFormat(Qt.TextFormat.PlainText)

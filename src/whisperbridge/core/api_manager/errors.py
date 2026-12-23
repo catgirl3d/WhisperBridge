@@ -18,14 +18,14 @@ import openai
 
 
 class APIErrorType(str, Enum):
-    """Types of API errors."""
+    """Types of API errors, named as the user sees them."""
 
-    RATE_LIMIT = "rate_limit"
-    QUOTA_EXCEEDED = "quota_exceeded"
-    NETWORK = "network"
-    TIMEOUT = "timeout"
-    SERVER_ERROR = "server_error"
-    UNKNOWN = "unknown"
+    RATE_LIMIT = "Rate limit exceeded"
+    QUOTA_EXCEEDED = "Quota exceeded"
+    NETWORK = "Network error"
+    TIMEOUT = "Request timed out"
+    SERVER_ERROR = "Server error"
+    UNKNOWN = "Failed"
 
 
 @dataclass
