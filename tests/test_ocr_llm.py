@@ -135,7 +135,7 @@ def test_llm_whitespace_response_is_reported_as_unsuccessful(
     assert result.success is False
     assert result.text == ""
     assert result.confidence == 0.0
-    assert result.error == APIError(APIErrorType.UNKNOWN, "Empty OCR text from LLM")
+    assert result.error == APIError(APIErrorType.UNKNOWN, "No text found in the selected area")
 
 
 def test_rate_limit_on_every_attempt_is_the_ocr_error(fake_config, openai_api_manager, mocker):

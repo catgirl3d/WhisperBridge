@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import shiboken6
 from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtTest import QSignalSpy
+from PySide6.QtWidgets import QMessageBox
 
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services.config_service import config_service
@@ -71,12 +72,6 @@ class CancellableCompletionWorker(BaseWorker):
 class TestQtIntegration:
     """Integration tests requiring Qt event loop."""
 
-    @pytest.fixture(autouse=True)
-    def mock_qmessagebox(self, mocker):
-        """Mock QMessageBox to prevent blocking dialogs and crashes in tests."""
-        mock_warn = mocker.patch('PySide6.QtWidgets.QMessageBox.warning')
-        yield mock_warn
-
     @pytest.fixture
     def overlay(self, qtbot):
         """Real overlay; threads it leaves running are stopped, or Qt would abort the whole test run."""
@@ -126,7 +121,7 @@ class TestQtIntegration:
         assert thread.isFinished()
 
     def test_late_answer_of_a_cancelled_request_is_not_taken_for_the_next_one(
-        self, qtbot, overlay, mocker, mock_qmessagebox
+        self, qtbot, overlay, mocker
     ):
         """The network call of a cancelled request goes on while the next one is already running."""
         config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
@@ -159,7 +154,7 @@ class TestQtIntegration:
 
         release["two"].set()
         qtbot.waitUntil(lambda: view.translated_text.toPlainText() == "two translated", timeout=2000)
-        mock_qmessagebox.assert_not_called()
+        assert overlay.findChildren(QMessageBox) == []
 
     def test_cancel_at_the_moment_the_request_finishes(self, qtbot, overlay):
         """The worker is deleted in its own thread before the window hears of the result."""
@@ -326,7 +321,7 @@ class TestQtIntegration:
 
         assert ready_overlay.view.status_label.text() == "Model returned empty response"
 
-    def test_known_error_status_from_finished_signal(self, overlay, mock_qmessagebox):
+    def test_known_error_status_from_finished_signal(self, overlay):
         """Known API errors should keep their status from the sole finished signal."""
         overlay._is_api_ready = Mock(return_value=(True, ""))
         overlay._translation_start_time = time.time() - 0.1
@@ -335,9 +330,9 @@ class TestQtIntegration:
         overlay._on_translation_finished(False, error)
 
         assert "quota exceeded" in overlay.view.status_label.text().lower()
-        mock_qmessagebox.assert_not_called()
+        assert overlay.findChildren(QMessageBox) == []
 
-    def test_unknown_error_popup_is_shown_once_from_finished_signal(self, overlay, mock_qmessagebox):
+    def test_unknown_error_popup_is_shown_once_from_finished_signal(self, overlay):
         """Unknown errors should surface one popup from the sole finished signal."""
         overlay._is_api_ready = Mock(return_value=(True, ""))
         overlay._translation_start_time = time.time() - 0.1
@@ -345,14 +340,13 @@ class TestQtIntegration:
 
         overlay._on_translation_finished(False, APIError(APIErrorType.UNKNOWN, error_message))
 
-        assert "failed" in overlay.view.status_label.text().lower()
-        mock_qmessagebox.assert_called_once_with(
-            overlay,
-            "Translation failed",
-            f"Translation error: {error_message}",
-        )
+        assert overlay.view.status_label.text().startswith("Failed (")
+        (box,) = overlay.findChildren(QMessageBox)
+        assert box.text() == error_message
+        assert box.isVisible()
+        box.close()
 
-    def test_successful_finished_updates_translation_and_completion_status(self, overlay, mock_qmessagebox):
+    def test_successful_finished_updates_translation_and_completion_status(self, overlay):
         """Successful completion should populate translated text and show completion timing."""
         overlay._translation_start_time = time.time() - 0.1
 
@@ -361,7 +355,7 @@ class TestQtIntegration:
         assert overlay.view.translated_text.toPlainText() == "Hola"
         assert overlay.view.status_label.text().startswith("Completed in ")
         assert overlay._translation_start_time is None
-        mock_qmessagebox.assert_not_called()
+        assert overlay.findChildren(QMessageBox) == []
 
     @pytest.mark.parametrize("auto_copy", [True, False])
     def test_successful_finished_uses_current_auto_copy_setting(self, overlay, mocker, auto_copy):

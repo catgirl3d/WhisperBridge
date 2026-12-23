@@ -37,6 +37,8 @@ ERROR_STATUS = {
     APIErrorType.SERVER_ERROR: "Server error",
 }
 
+EMPTY_RESPONSE_STATUS = "Model returned empty response"
+
 
 class OverlayWindow(StyledOverlayWindow, SettingsObserver):
     """Overlay window for displaying translation results."""
@@ -220,6 +222,9 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
     def show_overlay(self, original_text: str = "", translated_text: str = "", error: Optional[APIError] = None):
         """Show the overlay with specified content."""
+        for box in self.findChildren(QMessageBox):  # the error of the previous result
+            box.close()
+
         self.view.auto_swap_checkbox.setChecked(config_service.get_settings().auto_swap_en_ru)
         self._update_layout()
         self._update_language_controls_visibility()
@@ -228,8 +233,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self.view.translated_text.setPlainText(translated_text)
         self.view.original_text.moveCursor(QTextCursor.MoveOperation.End)
 
-        if error:
-            self.view.set_status(ERROR_STATUS.get(error.error_type, "Failed"), "error")
+        if original_text and not translated_text.strip():
+            self.view.set_status(EMPTY_RESPONSE_STATUS, "error")
         else:
             self.view.set_status("Completed" if original_text else "", "default")
         # A missing API key matters more than the result
@@ -237,6 +242,9 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
         self.show_window()
         self.view.original_text.setFocus()
+
+        if error and self._is_api_ready()[0]:
+            self._show_error(error)
 
     # --- Text actions -------------------------------------------------------------
 
@@ -351,22 +359,30 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
         if not success:
             logger.error(f"Translation failed: {result.message}")
-            status = ERROR_STATUS.get(result.error_type)
-            self.view.set_status(f"{status or 'Failed'} ({elapsed})", "error")
-            if status is None:
-                QMessageBox.warning(self, "Translation failed", f"Translation error: {result.message}")
+            self._show_error(result, f" ({elapsed})")
             return
 
         if not result.strip():
             logger.warning("Model returned empty translation response")
             self.view.translated_text.clear()
-            self.view.set_status("Model returned empty response", "error")
+            self.view.set_status(EMPTY_RESPONSE_STATUS, "error")
             return
 
         self.view.translated_text.setPlainText(result)
         self.view.set_status(f"Completed in {elapsed}", "default")
         if config_service.get_settings().auto_copy_translated_overlay:
             self._copy_translated_to_clipboard()
+
+    def _show_error(self, error: APIError, elapsed: str = ""):
+        """Name the error in the status; explain the ones without a name of their own in a message box."""
+        status = ERROR_STATUS.get(error.error_type)
+        self.view.set_status((status or "Failed") + elapsed, "error")
+        if status is None:
+            # Not exec(): hotkeys keep working while the box is open and may open other windows
+            box = QMessageBox(QMessageBox.Icon.Warning, "Request failed", error.message, parent=self)
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            box.open()
 
     def _end_request(self):
         """Stop the animation and give the button its normal look back."""

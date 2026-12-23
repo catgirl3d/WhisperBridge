@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QMouseEvent, QPalette
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QMessageBox, QVBoxLayout
 
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services.config_service import config_service
@@ -264,23 +264,63 @@ def test_language_of_the_typed_text_is_shown(overlay):
 
 
 @pytest.mark.parametrize(
-    ("error_type", "status"),
+    ("error_type", "status", "boxed"),
     [
-        (APIErrorType.QUOTA_EXCEEDED, "Quota exceeded"),
-        (APIErrorType.RATE_LIMIT, "Rate limit exceeded"),
-        (APIErrorType.TIMEOUT, "Request timed out"),
-        (APIErrorType.NETWORK, "Network error"),
-        (APIErrorType.SERVER_ERROR, "Server error"),
-        (APIErrorType.UNKNOWN, "Failed"),
-        (APIErrorType.AUTHENTICATION, "Failed"),
+        (APIErrorType.QUOTA_EXCEEDED, "Quota exceeded", False),
+        (APIErrorType.RATE_LIMIT, "Rate limit exceeded", False),
+        (APIErrorType.TIMEOUT, "Request timed out", False),
+        (APIErrorType.NETWORK, "Network error", False),
+        (APIErrorType.SERVER_ERROR, "Server error", False),
+        (APIErrorType.UNKNOWN, "Failed", True),
+        (APIErrorType.AUTHENTICATION, "Failed", True),
     ],
 )
-def test_api_error_is_shown_as_a_short_status(overlay, error_type, status):
+def test_api_error_is_shown_as_a_short_status(overlay, error_type, status, boxed):
     config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
 
     overlay.show_overlay("hello", "", error=APIError(error_type, "details"))
 
     assert overlay.view.status_label.text() == status
+    boxes = overlay.findChildren(QMessageBox)
+    if not boxed:
+        assert boxes == []
+    else:
+        (box,) = boxes
+        assert box.text() == "details"
+        assert box.isVisible()
+        box.close()
+
+
+def test_missing_api_key_is_named_instead_of_the_error(overlay):
+    config_service.update_settings({"api_provider": "openai", "openai_api_key": None})
+
+    overlay.show_overlay("hello", "", error=APIError(APIErrorType.UNKNOWN, "details"))
+
+    assert overlay.view.status_label.text() == "OpenAI API key is not configured"
+    assert overlay.findChildren(QMessageBox) == []
+
+
+def test_next_result_closes_the_error_of_the_previous_one(overlay, qtbot):
+    config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
+    overlay.show_overlay("hello", "", error=APIError(APIErrorType.UNKNOWN, "details"))
+
+    overlay.show_overlay("hello", "привет")
+
+    qtbot.waitUntil(lambda: overlay.findChildren(QMessageBox) == [], timeout=1000)
+    assert overlay.view.status_label.text() == "Completed"
+
+
+def test_status_of_a_shown_result_with_a_key(overlay):
+    config_service.update_settings({"api_provider": "openai", "openai_api_key": "sk-" + "a" * 48})
+
+    overlay.show_overlay("hello", "  ")
+    assert overlay.view.status_label.text() == "Model returned empty response"
+
+    overlay.show_overlay("hello", "привет")
+    assert overlay.view.status_label.text() == "Completed"
+
+    overlay.show_overlay()
+    assert overlay.view.status_label.text() == ""
 
 
 def _mouse(window, kind, position, button=Qt.MouseButton.LeftButton):

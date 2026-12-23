@@ -117,7 +117,7 @@ class OCRService:
                 confidence=0.90 if success else 0.0,
                 processing_time=processing_time,
                 success=success,
-                error=None if success else APIError(APIErrorType.UNKNOWN, "Empty OCR text from LLM")
+                error=None if success else APIError(APIErrorType.UNKNOWN, "No text found in the selected area")
             )
 
             logger.info(f"LLM OCR completed in {processing_time:.2f}s, success={success}")
