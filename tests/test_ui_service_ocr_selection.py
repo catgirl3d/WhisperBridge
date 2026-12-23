@@ -1,223 +1,132 @@
-"""UIService OCR selection pipeline tests."""
-
-from unittest.mock import Mock
+"""OCR from the hotkey to the result window; only the screen and the network are stubs."""
 
 import pytest
+from PIL import Image
+from PySide6.QtCore import QRect
 
-from whisperbridge.services.ui_service import UIService
+from whisperbridge.services import ui_service
+from whisperbridge.services.config_service import config_service
+from whisperbridge.services.screen_capture_service import CaptureResult, ScreenCaptureService
+from whisperbridge.utils.screen_utils import Rectangle
 
-
-class _FakeRect:
-    """Minimal QRect-like object for selection callback tests."""
-
-    def __init__(self, x: int, y: int, w: int, h: int):
-        self._x = x
-        self._y = y
-        self._w = w
-        self._h = h
-
-    def x(self) -> int:
-        return self._x
-
-    def y(self) -> int:
-        return self._y
-
-    def width(self) -> int:
-        return self._w
-
-    def height(self) -> int:
-        return self._h
+DESKTOP = Rectangle(-200, 0, 400, 200)
+SELECTION = QRect(-120, 50, 300, 80)
 
 
-def _build_ui_service(mocker) -> UIService:
-    """Create UIService instance with heavy UI initialization disabled."""
-    mocker.patch.object(UIService, "_initialize_ui_components", return_value=None)
-    ui = UIService(app=Mock())
-    ui.logger = Mock()
-    return ui
-
-
-def test_on_selection_completed_uses_logical_rect_without_pixel_conversion(mocker):
-    """Selection pipeline must keep logical coordinates."""
-    ui = _build_ui_service(mocker)
-
-    fake_image = Mock()
-    capture_result = Mock(success=True, image=fake_image)
-    capture_mock = mocker.patch.object(ui, "_capture_region_image", return_value=capture_result)
-    start_worker_mock = mocker.patch.object(ui, "_start_ocr_worker")
-
-    rect = _FakeRect(-120, 50, 300, 80)
-    ui._on_selection_completed(rect)
-
-    captured_region = capture_mock.call_args.args[0]
-    assert captured_region.x == -120
-    assert captured_region.y == 50
-    assert captured_region.width == 300
-    assert captured_region.height == 80
-
-    start_worker_mock.assert_called_once_with(image=fake_image)
-
-
-def test_on_selection_completed_handles_capture_failure_without_starting_worker(mocker):
-    """UI flow must stop and notify user when main-thread capture fails."""
-    ui = _build_ui_service(mocker)
-
-    capture_result = Mock(success=False, image=None)
-    mocker.patch.object(ui, "_capture_region_image", return_value=capture_result)
-    start_worker_mock = mocker.patch.object(ui, "_start_ocr_worker")
-    notify_mock = mocker.patch("whisperbridge.services.ui_service.get_notification_service")
-    notifier = Mock()
-    notify_mock.return_value = notifier
-
-    rect = _FakeRect(10, 20, 120, 50)
-    ui._on_selection_completed(rect)
-
-    start_worker_mock.assert_not_called()
-    notifier.error.assert_called_once_with("Screen capture failed", "WhisperBridge")
-
-
-def test_start_ocr_worker_requires_image(mocker):
-    """Worker startup contract should reject missing image explicitly."""
-    ui = _build_ui_service(mocker)
-
-    settings = Mock(ocr_enabled=True)
-    config_service_mock = mocker.patch("whisperbridge.services.config_service.config_service")
-    config_service_mock.get_settings.return_value = settings
-
-    notify_mock = mocker.patch("whisperbridge.services.ui_service.get_notification_service")
-    notifier = Mock()
-    notify_mock.return_value = notifier
-
-    create_worker_mock = mocker.patch.object(ui.app, "create_and_run_worker")
-
-    ui._start_ocr_worker(image=None)
-
-    create_worker_mock.assert_not_called()
-    notifier.error.assert_called_once_with("No OCR image provided.", "WhisperBridge")
-
-
-@pytest.mark.parametrize("payload", [("", "", ""), ("", "", "", "")])
-def test_handle_worker_finished_ignores_empty_terminal_payload(mocker, payload):
-    """Clean OCR termination must not open an overlay or notify the user."""
-    ui = _build_ui_service(mocker)
-    show_overlay_mock = mocker.patch.object(ui, "show_overlay_window")
-    notify_mock = mocker.patch("whisperbridge.services.ui_service.get_notification_service")
-
-    ui.handle_worker_finished(*payload)
-
-    show_overlay_mock.assert_not_called()
-    notify_mock.assert_not_called()
-
-
-def test_handle_worker_finished_shows_overlay_for_empty_ocr_result(mocker):
-    """An empty OCR result is a normal outcome and must keep the overlay UX."""
-    ui = _build_ui_service(mocker)
-    show_overlay_mock = mocker.patch.object(ui, "show_overlay_window")
-    notify_mock = mocker.patch("whisperbridge.services.ui_service.get_notification_service")
-
-    ui.handle_worker_finished("", "", "ocr", "OCR detected no text")
-
-    show_overlay_mock.assert_called_once_with(
-        "", "", overlay_id="ocr", error_message="OCR detected no text"
+@pytest.fixture
+def capture(ui, mocker):
+    """Real capture service with a fake screen: the desktop is red, except the blue selection."""
+    mocker.patch.object(ui_service, "BUILD_OCR_ENABLED", True)
+    ui.selection_overlay.start = mocker.Mock()
+    service = ScreenCaptureService()
+    desktop = Image.new("RGB", (DESKTOP.width, DESKTOP.height), "red")
+    desktop.paste("blue", (80, 50, 380, 130))
+    service.capture_virtual_desktop = mocker.Mock(return_value=CaptureResult(desktop, DESKTOP, True))
+    service.capture_area = mocker.Mock(
+        side_effect=lambda region: CaptureResult(Image.new("RGB", (region.width, region.height), "green"), region, True)
     )
-    notify_mock.return_value.error.assert_not_called()
+    mocker.patch.object(ui_service, "get_capture_service", return_value=service)
+    return service
 
 
-def test_handle_worker_finished_notifies_external_ocr_crash_without_overlay(mocker):
-    """Infrastructure OCR failures preserve the old notification-only UX."""
-    ui = _build_ui_service(mocker)
-    show_overlay_mock = mocker.patch.object(ui, "show_overlay_window")
-    notify_mock = mocker.patch("whisperbridge.services.ui_service.get_notification_service")
-    notifier = Mock()
-    notify_mock.return_value = notifier
-
-    ui.handle_worker_finished("", "", "", "OCR backend exploded")
-
-    show_overlay_mock.assert_not_called()
-    notifier.error.assert_called_once_with("Processing error: OCR backend exploded", "WhisperBridge")
+def _recognized_image(ui):
+    worker, on_finished = ui.app.create_and_run_worker.call_args.args
+    assert on_finished is ui.app._handle_worker_finished
+    return worker.image
 
 
-def test_activate_ocr_starts_selection_with_frozen_frame_when_capture_succeeds(mocker):
-    """OCR activation should pass freeze-frame image/rect into selection overlay start()."""
-    ui = _build_ui_service(mocker)
-    ui.selection_overlay = Mock()
-    ui.overlay_windows["ocr"] = Mock()
+def test_selection_is_cut_out_of_the_frozen_frame(ui, capture):
+    ui.activate_ocr()
+    frame = capture.capture_virtual_desktop.return_value
+    ui.selection_overlay.start.assert_called_once_with(frozen_image=frame.image, frozen_rect=DESKTOP)
 
-    mocker.patch("whisperbridge.services.ui_service.BUILD_OCR_ENABLED", True)
+    ui.selection_overlay.selectionCompleted.emit(SELECTION)
 
-    settings = Mock(ocr_enabled=True)
-    config_service_mock = mocker.patch("whisperbridge.services.config_service.config_service")
-    config_service_mock.get_settings.return_value = settings
+    image = _recognized_image(ui)
+    assert image.size == (300, 80)
+    assert image.getcolors() == [(300 * 80, (0, 0, 255))]
+    capture.capture_area.assert_not_called()
 
-    frozen_image = Mock()
-    frozen_rect = Mock(x=-1920, y=0, width=3840, height=1080)
-    frozen_result = Mock(success=True, image=frozen_image, rectangle=frozen_rect)
-    mocker.patch.object(ui, "_capture_virtual_desktop_image", return_value=frozen_result)
+
+@pytest.mark.parametrize("reason", ["no frame", "frame too large"])
+def test_selection_without_a_frozen_frame_is_captured_from_the_screen(ui, capture, mocker, reason):
+    if reason == "no frame":
+        capture.capture_virtual_desktop.return_value = CaptureResult(None, None, False, "failed")
+    else:
+        mocker.patch.object(ui, "MAX_FROZEN_CAPTURE_MEGAPIXELS", 0.01)
 
     ui.activate_ocr()
+    ui.selection_overlay.start.assert_called_once_with()
+    ui.selection_overlay.selectionCompleted.emit(SELECTION)
 
-    ui.selection_overlay.start.assert_called_once_with(
-        frozen_image=frozen_image,
-        frozen_rect=frozen_rect,
-    )
+    region = capture.capture_area.call_args.args[0]
+    assert (region.x, region.y, region.width, region.height) == (-120, 50, 300, 80)
+    assert _recognized_image(ui).getcolors() == [(300 * 80, (0, 128, 0))]
+
+
+def test_failed_capture_is_reported_and_nothing_is_recognized(ui, capture):
+    capture.capture_area.side_effect = lambda region: CaptureResult(None, None, False, "failed")
+
+    ui.selection_overlay.selectionCompleted.emit(SELECTION)
+
+    ui.app.create_and_run_worker.assert_not_called()
+    ui.notifier.error.assert_called_once_with("Screen capture failed")
+
+
+def test_canceled_selection_drops_the_frame(ui, capture):
+    ui.activate_ocr()
+    ui.selection_overlay.selectionCanceled.emit()
+
+    assert ui._frozen_capture is None
+    ui.notifier.info.assert_called_once_with("Canceled")
 
 
 @pytest.mark.parametrize(
-    ("build_enabled", "ocr_enabled"),
-    [(False, True), (True, False)],
+    ("in_build", "in_settings", "message"),
+    [(False, True, "OCR is not available in this build."), (True, False, "OCR is disabled in settings.")],
 )
-def test_activate_ocr_respects_build_and_settings_gates(
-    mocker, build_enabled, ocr_enabled
-):
-    """OCR activation must require both the build flag and user setting."""
-    ui = _build_ui_service(mocker)
-    ui.selection_overlay = Mock()
-
-    mocker.patch("whisperbridge.services.ui_service.BUILD_OCR_ENABLED", build_enabled)
-    config_service_mock = mocker.patch("whisperbridge.services.config_service.config_service")
-    config_service_mock.get_settings.return_value = Mock(ocr_enabled=ocr_enabled)
+def test_switched_off_ocr_says_so_instead_of_starting(ui, capture, mocker, in_build, in_settings, message):
+    mocker.patch.object(ui_service, "BUILD_OCR_ENABLED", in_build)
+    config_service.update_settings({"ocr_enabled": in_settings})
 
     ui.activate_ocr()
 
     ui.selection_overlay.start.assert_not_called()
+    ui.notifier.error.assert_called_once_with(message)
 
 
-def test_on_selection_completed_uses_frozen_crop_before_live_capture(mocker):
-    """Selection completion should prefer frozen-frame crop and skip live recapture."""
-    ui = _build_ui_service(mocker)
+@pytest.mark.parametrize(
+    ("error", "shown_window"),
+    [(None, True), ("Error code: 429 - {'error': {'message': 'quota'}}", False)],
+)
+def test_result_of_a_worker_thread_reaches_the_user(ui, qtbot, mocker, error, shown_window):
+    """The worker emits in its own thread, UIService refuses calls from there: QtApp has to bridge them."""
+    from whisperbridge.ui_qt import workers
+    from whisperbridge.ui_qt.app import QtApp
 
-    frozen_image = Mock()
-    frozen_rect = Mock()
-    ui._frozen_capture_image = frozen_image
-    ui._frozen_capture_rect = frozen_rect
+    ocr = mocker.patch.object(workers, "get_ocr_service")
+    if error:
+        ocr.side_effect = RuntimeError(error)  # braces in the text once killed the error handler itself
+    ocr.return_value.process_image.return_value = mocker.Mock(text="hello", success=True)
+    translate = mocker.patch.object(workers, "get_translation_service").return_value.translate_text
+    translate.return_value = mocker.Mock(success=True, translated_text="привет")
+    app = QtApp()
+    app.services = mocker.Mock(ui_service=ui)
 
-    live_capture_mock = mocker.patch.object(ui, "_capture_region_image")
-    fake_image = Mock()
-    start_worker_mock = mocker.patch.object(ui, "_start_ocr_worker")
+    app.create_and_run_worker(workers.CaptureOcrTranslateWorker(image=object()), app._handle_worker_finished)
 
-    capture_service = Mock()
-    capture_service.crop_captured_image.return_value = Mock(
-        success=True,
-        image=fake_image,
-        error_message="",
-    )
-    mocker.patch("whisperbridge.services.ui_service.get_capture_service", return_value=capture_service)
+    if shown_window:
+        qtbot.waitUntil(lambda: "ocr" in ui.overlay_windows and ui.overlay_windows["ocr"].isVisible(), timeout=3000)
+        assert ui.overlay_windows["ocr"].view.translated_text.toPlainText() == "привет"
+    else:
+        qtbot.waitUntil(lambda: ui.notifier.error.called, timeout=3000)
+        ui.notifier.error.assert_called_once_with(f"Processing error: {error}")
+        assert ui.overlay_windows == {}
+    qtbot.waitUntil(lambda: not app._worker_threads, timeout=3000)
 
-    rect = _FakeRect(10, 20, 120, 50)
-    ui._on_selection_completed(rect)
 
-    live_capture_mock.assert_not_called()
-    capture_service.crop_captured_image.assert_called_once()
-    crop_kwargs = capture_service.crop_captured_image.call_args.kwargs
-    assert crop_kwargs["captured_image"] is frozen_image
-    assert crop_kwargs["captured_rectangle"] is frozen_rect
-    target_rectangle = crop_kwargs["target_rectangle"]
-    assert (target_rectangle.x, target_rectangle.y, target_rectangle.width, target_rectangle.height) == (
-        10,
-        20,
-        120,
-        50,
-    )
-    start_worker_mock.assert_called_once_with(image=fake_image)
-    assert ui._frozen_capture_image is None
-    assert ui._frozen_capture_rect is None
+def test_canceled_recognition_shows_nothing(ui):
+    ui.handle_worker_finished("", "", "", "")
+
+    assert ui.overlay_windows == {}
+    ui.notifier.error.assert_not_called()

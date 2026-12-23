@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from whisperbridge.services.app_services import AppServices
 import whisperbridge.services.hotkey_service as hotkey_module
+from whisperbridge.services.config_service import config_service
 from whisperbridge.services.hotkey_service import HotkeyService
 from whisperbridge.utils.keyboard_utils import KeyboardUtils
 
@@ -182,46 +182,29 @@ def test_reload_listener_failure_cleans_up(hotkey_service, mocker, monkeypatch):
     assert hotkey_service._listener is None
 
 
-def test_app_services_reload_uses_hotkey_service_as_single_owner(mocker):
-    services = AppServices.__new__(AppServices)
-    services.hotkey_service = mocker.Mock()
-    services.hotkey_service.is_running.return_value = True
-    services.hotkey_service.reload_hotkeys.return_value = True
-    services.on_translate = mocker.Mock()
-    services.on_quick_translate = mocker.Mock()
-    services.on_copy_translate = mocker.Mock()
-    config_service = mocker.patch("whisperbridge.services.app_services.config_service")
+def test_hotkey_set_after_a_start_without_hotkeys_works_without_a_restart(ui, mocker):
+    """With no valid hotkeys at startup the service used to be dropped until the next launch."""
+    from whisperbridge.services import app_services
 
+    mocker.patch.object(app_services, "UIService", return_value=ui)
+    mocker.patch.object(app_services, "init_api_manager")
+    mocker.patch.object(hotkey_module.keyboard, "Listener")
+    names = ("translate_hotkey", "quick_translate_hotkey", "copy_translate_hotkey")
+    config_service.update_settings(dict.fromkeys(names, ""))
+    services = app_services.AppServices(app=mocker.Mock())
+    on_quick_translate = mocker.Mock()
+    services.setup_services(mocker.Mock(), on_quick_translate, mocker.Mock())
+    assert not services.hotkey_service.is_running()
+
+    config_service.set_setting("quick_translate_hotkey", "ctrl+shift+q")
     services.reload_hotkeys()
 
-    services.hotkey_service.clear_hotkeys.assert_called_once_with()
-    services.hotkey_service.register_application_hotkeys.assert_called_once_with(
-        config_service=config_service,
-        on_translate=services.on_translate,
-        on_quick_translate=services.on_quick_translate,
-        on_copy_translate=services.on_copy_translate,
-    )
-    services.hotkey_service.reload_hotkeys.assert_called_once_with()
+    assert services.hotkey_service.is_running()
+    assert services.hotkey_service._hotkeys == {"ctrl+shift+q": on_quick_translate}
 
-
-def test_app_services_starts_service_after_failed_reload(mocker):
-    services = AppServices.__new__(AppServices)
-    services.hotkey_service = mocker.Mock()
-    services.hotkey_service.is_running.return_value = False
-    services.hotkey_service.start.return_value = True
-    services.on_translate = mocker.Mock()
-    services.on_quick_translate = mocker.Mock()
-    services.on_copy_translate = mocker.Mock()
-    config_service = mocker.patch("whisperbridge.services.app_services.config_service")
-
+    config_service.set_setting("quick_translate_hotkey", "ctrl+shift+w")
     services.reload_hotkeys()
+    assert services.hotkey_service._hotkeys == {"ctrl+shift+w": on_quick_translate}
 
-    services.hotkey_service.clear_hotkeys.assert_called_once_with()
-    services.hotkey_service.start.assert_called_once_with()
-    services.hotkey_service.reload_hotkeys.assert_not_called()
-    services.hotkey_service.register_application_hotkeys.assert_called_once_with(
-        config_service=config_service,
-        on_translate=services.on_translate,
-        on_quick_translate=services.on_quick_translate,
-        on_copy_translate=services.on_copy_translate,
-    )
+    services.stop_hotkeys()
+    assert not services.hotkey_service.is_running()

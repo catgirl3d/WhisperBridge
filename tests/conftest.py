@@ -52,6 +52,23 @@ def qapp():
 
 
 @pytest.fixture
+def ui(qtbot, mocker):
+    """Real UIService and windows; only the tray icon, notifications and the owning app are stubs."""
+    from whisperbridge.services import ui_service
+
+    mocker.patch.object(ui_service, "TrayManager")
+    notifier = mocker.patch.object(ui_service, "get_notification_service").return_value
+    service = ui_service.UIService(app=mocker.Mock())
+    service.notifier = notifier
+    qtbot.addWidget(service.selection_overlay)
+    yield service
+    for window in [*service.overlay_windows.values(), service.reader_window]:
+        if window:
+            window.dismiss()
+            window.deleteLater()
+
+
+@pytest.fixture
 def loguru_caplog(caplog):
     """Fixture to bridge loguru to pytest caplog with proper cleanup."""
     # Remove all handlers to avoid duplicate logs or side effects

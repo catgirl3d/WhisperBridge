@@ -9,20 +9,11 @@ from PySide6.QtWidgets import QDialog, QMessageBox
 from whisperbridge.core.config import Settings
 from whisperbridge.core.updater import RELEASES_PAGE, Update
 from whisperbridge.services.config_service import ConfigService, config_service
-from whisperbridge.services.ui_service import UIService
 from whisperbridge.ui_qt.overlay_window import OverlayWindow
 from whisperbridge.ui_qt.settings_dialog import SettingsDialog
 
 
-def _build_ui_service(mocker) -> UIService:
-    """Create UIService with heavy UI initialization disabled."""
-    mocker.patch.object(UIService, "_initialize_ui_components", return_value=None)
-    ui = UIService(app=Mock())
-    ui.logger = Mock()
-    return ui
-
-
-def test_open_settings_reuses_single_dialog_and_selects_requested_tab(mocker):
+def test_open_settings_reuses_single_dialog_and_selects_requested_tab(ui, mocker):
     """Repeated open_settings calls reuse one UIService-owned dialog instance."""
     dialog_instance = Mock()
     dialog_cls = mocker.patch(
@@ -31,8 +22,6 @@ def test_open_settings_reuses_single_dialog_and_selects_requested_tab(mocker):
     )
     fake_settings = Mock(spec=Settings)
     mocker.patch.object(config_service, "get_settings", return_value=fake_settings)
-
-    ui = _build_ui_service(mocker)
 
     ui.open_settings()
     ui.open_settings(tab_title="Stylist")
