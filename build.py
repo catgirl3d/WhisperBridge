@@ -2,18 +2,7 @@ import subprocess
 import sys
 import os
 import argparse
-import setuptools_scm
 import glob
-
-def get_version():
-    """Get the clean version using setuptools_scm."""
-    try:
-        clean_version = setuptools_scm.get_version()
-        print(f"[build.py] Detected clean version: {clean_version}")
-        return clean_version
-    except Exception as e:
-        print(f"[build.py] Could not determine version with setuptools_scm: {e}")
-        return None
 
 def run_interactive_mode():
     """Run the build script in interactive mode to gather parameters."""
@@ -90,7 +79,7 @@ def print_build_summary(config):
     print("===================================")
 
 
-def run_build(config, clean_version):
+def run_build(config):
     """Executes the PyInstaller build process using the provided configuration."""
     selected_spec = config["spec"]
     include_ocr = config["ocr"]
@@ -131,8 +120,6 @@ def run_build(config, clean_version):
     if build_mode:
         print(f"[build.py] Build mode: {build_mode}")
     print(f"[build.py] Generated flags at: {build_flags_path}")
-    if clean_version:
-        print(f"[build.py] Pretending version: {clean_version}")
     print("=====================================")
 
     # --- Build Project ---
@@ -145,8 +132,6 @@ def run_build(config, clean_version):
     env = os.environ.copy()
     python_path = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{os.path.abspath(flags_dir)}{os.pathsep}{python_path}"
-    if clean_version:
-        env["SETUPTOOLS_SCM_PRETEND_VERSION"] = clean_version
 
     print(f"[build.py] Running PyInstaller with modified PYTHONPATH: {env['PYTHONPATH']}")
     
@@ -162,8 +147,6 @@ def run_build(config, clean_version):
 
 def main():
     """Main entry point that decides between interactive and non-interactive modes."""
-    clean_version = get_version()
-
     parser = argparse.ArgumentParser(description="Build WhisperBridge via PyInstaller")
     parser.add_argument("--spec", help="Spec file to use (required for non-interactive mode)")
     parser.add_argument("--ocr", action="store_true", help="Include OCR support")
@@ -192,7 +175,7 @@ def main():
             "flags_dir": args.flags_dir
         }
 
-    run_build(config, clean_version)
+    run_build(config)
 
 if __name__ == "__main__":
     main()

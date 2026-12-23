@@ -5,7 +5,6 @@ temp/
 .kilocode/
 .kilocodeignore
 *.iss
-_version.py
 
 # DWW
 *internal*
