@@ -185,11 +185,8 @@ OPENAI_KEY = "sk-" + "a" * 48
 
 
 @pytest.fixture
-def no_internet(provider, monkeypatch):
-    def fail(_transport, _request):
-        raise httpx.ConnectError(NO_INTERNET)
-
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fail)
+def no_internet(provider, mocker):
+    mocker.patch.object(httpx.HTTPTransport, "handle_request", side_effect=httpx.ConnectError(NO_INTERNET))
 
 
 def result_of(worker):
@@ -200,19 +197,16 @@ def result_of(worker):
     return result
 
 
-@pytest.mark.parametrize("name, key, reason", [
-    ("openai", OPENAI_KEY, "the key was revoked"),
-    ("google", "AIza" + "a" * 35, "the key was revoked"),
-    ("deepl", "12345678-1234-1234-1234-123456789012:fx", "403 Forbidden"),
+@pytest.mark.parametrize("name, key", [
+    ("openai", OPENAI_KEY),
+    ("google", "AIza" + "a" * 35),
+    ("deepl", "12345678-1234-1234-1234-123456789012:fx"),
 ])
-def test_api_test_says_why_the_key_was_rejected(qapp, provider, name, key, reason):
+def test_api_test_says_why_the_key_was_rejected(qapp, provider, name, key):
     provider.status = 403
     provider.error = {"code": 403, "message": "the key was revoked", "status": "PERMISSION_DENIED"}
 
-    success, message = result_of(ApiTestWorker(name, key, "free"))
-
-    assert not success
-    assert reason in message
+    assert result_of(ApiTestWorker(name, key, "free")) == (False, "the key was revoked")
 
 
 def test_api_test_says_that_there_is_no_connection(qapp, no_internet, loguru_caplog):

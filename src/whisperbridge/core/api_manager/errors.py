@@ -82,11 +82,26 @@ def _error_type(error: Exception) -> APIErrorType:
     return APIErrorType.UNKNOWN
 
 
-def classify_error(error: Exception) -> APIError:
-    reason = error
+def _provider_message(response) -> str:
+    """The provider's own words: OpenAI and Google send {"error": {"message": ...}}, DeepL usually {"message": ...}."""
+    try:
+        body = response.json()
+        return str(body.get("error", body)["message"] or "")
+    except (ValueError, AttributeError, KeyError, TypeError):  # not from the provider, e.g. the web page of a proxy
+        return ""
+
+
+def _error_message(error: Exception) -> str:
+    response = getattr(error, "response", None)
+    if response is not None:
+        return _provider_message(response) or f"HTTP {response.status_code} {response.reason_phrase}".strip()
     if isinstance(error, openai.APIConnectionError) and error.__cause__:
-        reason = error.__cause__  # the error itself says only "Connection error."
-    return APIError(_error_type(error), str(reason) or type(reason).__name__)
+        error = error.__cause__  # the error itself says only "Connection error."
+    return str(error) or type(error).__name__
+
+
+def classify_error(error: Exception) -> APIError:
+    return APIError(_error_type(error), _error_message(error))
 
 
 def is_retryable(error: Exception) -> bool:

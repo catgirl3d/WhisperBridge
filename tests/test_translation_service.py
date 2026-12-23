@@ -245,6 +245,22 @@ def test_error_is_recognized_by_its_status_and_code(provider, mocker, name, stat
     assert len(provider.requests) == attempts
 
 
+@pytest.mark.parametrize("name", ["openai", "google", "deepl"])
+@pytest.mark.parametrize("reply, message", [
+    ({"json": {"error": {"message": "No such model"}}}, "No such model"),
+    ({"text": "<html><body>Blocked</body></html>"}, "HTTP 403 Forbidden"),
+])
+def test_error_of_the_real_library_is_readable(provider, mocker, name, reply, message):
+    config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35 if name == "google" else None})
+    get_api_manager().reinitialize()
+    mocker.patch.object(
+        httpx.HTTPTransport, "handle_request", autospec=True,
+        side_effect=lambda _transport, request: httpx.Response(403, request=request, **reply),
+    )
+
+    assert translate(ENGLISH).error == APIError(APIErrorType.UNKNOWN, message)
+
+
 @pytest.mark.parametrize("name", ["google", "deepl"])
 def test_request_is_repeated_after_a_dropped_connection(provider, mocker, name):
     config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35})

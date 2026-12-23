@@ -5,6 +5,7 @@ This module tests error classification functionality including:
 - Timeout and network errors, recognized by their class
 - Proxy and text-only errors, which are unknown and not retried
 - OpenAI quota errors, told apart from rate limits by their code
+- Words of the provider, or the HTTP status if it sent none
 - Error without a text named by its class
 - requires_initialization decorator
 """
@@ -67,6 +68,35 @@ def test_openai_quota_is_not_a_rate_limit(field, value):
 
 def test_error_without_a_text_is_named_by_its_class():
     assert classify_error(httpx.ReadError("")).message == "ReadError"
+
+
+def http_error(status, **reply):
+    return httpx.HTTPStatusError("no words", request=REQUEST, response=httpx.Response(status, request=REQUEST, **reply))
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param({"error": {"message": "No such model"}}, id="openai-google"),
+    pytest.param({"message": "No such model"}, id="deepl"),
+])
+def test_message_is_what_the_provider_said(body):
+    assert classify_error(http_error(400, json=body)).message == "No such model"
+
+
+@pytest.mark.parametrize("reply", [
+    pytest.param({"text": ""}, id="empty"),
+    pytest.param({"text": "<html><body>Blocked</body></html>"}, id="web-page"),
+    pytest.param({"content": "<html>Доступ закрыт</html>".encode("cp1251")}, id="web-page-cp1251"),
+    pytest.param({"json": {}}, id="no-message"),
+    pytest.param({"json": {"message": None}}, id="null-message"),
+    pytest.param({"json": {"error": "denied"}}, id="error-is-a-word"),
+    pytest.param({"json": ["denied"]}, id="list"),
+])
+def test_reply_without_words_is_named_by_its_status(reply):
+    assert classify_error(http_error(403, **reply)).message == "HTTP 403 Forbidden"
+
+
+def test_status_may_have_no_name():
+    assert classify_error(http_error(456, text="")).message == "HTTP 456"
 
 
 class TestRequiresInitializationDecorator:

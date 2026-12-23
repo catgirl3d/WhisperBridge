@@ -145,7 +145,8 @@ def provider(monkeypatch):
     def handle(_transport, request):
         fake.requests.append(SimpleNamespace(url=str(request.url), body=request.read().decode()))
         if fake.status != 200:
-            return httpx.Response(fake.status, json={"error": fake.error}, request=request)
+            body = fake.error if "deepl" in request.url.host else {"error": fake.error}
+            return httpx.Response(fake.status, json=body, request=request)
         if "deepl" in request.url.host:
             return httpx.Response(200, json={"translations": [{"text": fake.answer}]}, request=request)
         if "googleapis" in request.url.host:
