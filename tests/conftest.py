@@ -8,6 +8,7 @@ Note: Python path is configured via pyproject.toml's pythonpath setting.
 import functools
 import json
 import logging
+import socket
 import ssl
 import tempfile
 from pathlib import Path
@@ -28,6 +29,26 @@ keyring.set_keyring(null.Keyring())
 _shared_ssl_context = functools.cache(ssl.create_default_context)
 _profile_dir = tempfile.TemporaryDirectory(prefix="whisperbridge-tests-")
 config.get_config_path = lambda: Path(_profile_dir.name)
+
+# The network is closed as well. The hosts are collected: the app handles a failed connection, so the test would still pass.
+_requested_hosts = []
+
+
+def _refuse_connection(host, *args, **kwargs):
+    _requested_hosts.append(host)
+    raise OSError(f"Tests must not use the network: {host}")
+
+
+socket.getaddrinfo = _refuse_connection
+
+
+@pytest.fixture(autouse=True)
+def closed_network():
+    """Fail a test that tried to reach the network. Local addresses are no exception: a proxy may be listening there."""
+    yield
+    hosts = _requested_hosts.copy()
+    _requested_hosts.clear()
+    assert not hosts, f"This test or a thread of an earlier one tried to connect to {hosts}"
 
 
 @pytest.fixture(autouse=True)
