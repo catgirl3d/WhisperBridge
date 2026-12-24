@@ -61,12 +61,11 @@ HOMOGLYPH_MAP: Dict[str, str] = {
 }
 
 
-def normalize_homoglyphs(text: str, aggressive: bool = False) -> str:
+def normalize_homoglyphs(text: str) -> str:
     """Replace visually similar Cyrillic characters with Latin equivalents.
     
     Args:
         text: Input text to normalize
-        aggressive: If True, normalize all homoglyphs. If False, only normalize in Latin context
         
     Returns:
         Normalized text with homoglyphs replaced
@@ -74,18 +73,17 @@ def normalize_homoglyphs(text: str, aggressive: bool = False) -> str:
     if not text:
         return text
     
-    # If not aggressive, check if text is predominantly Latin before normalizing
-    if not aggressive:
-        latin_chars = len(re.findall(r'[a-zA-Z]', text))
-        cyrillic_chars = len(re.findall(r'[а-яА-ЯёЁіїєґІЇЄҐ]', text))
-        total_letters = latin_chars + cyrillic_chars
-        
-        if total_letters == 0:
-            return text
-        
-        # Only normalize if Latin is dominant (>70%)
-        if latin_chars / total_letters < 0.7:
-            return text
+    # Check first that the text is mostly Latin, so Cyrillic words stay as they are
+    latin_chars = len(re.findall(r'[a-zA-Z]', text))
+    cyrillic_chars = len(re.findall(r'[а-яА-ЯёЁіїєґІЇЄҐ]', text))
+    total_letters = latin_chars + cyrillic_chars
+    
+    if total_letters == 0:
+        return text
+    
+    # Only normalize if Latin is dominant (>70%)
+    if latin_chars / total_letters < 0.7:
+        return text
     
     # Apply homoglyph normalization
     result = text
@@ -159,7 +157,7 @@ def detect_language_with_confidence(text: str, normalize: bool = True) -> Langua
     
     # Normalize homoglyphs if requested and mixed scripts detected
     if normalize and mixed_scripts:
-        text = normalize_homoglyphs(text, aggressive=False)
+        text = normalize_homoglyphs(text)
     
     # Count characters from different scripts
     counts = count_script_characters(text)

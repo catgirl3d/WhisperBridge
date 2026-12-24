@@ -32,8 +32,8 @@ def test_detect_language_wrapper_returns_detected_language():
 
 
 def test_normalize_homoglyphs_only_normalizes_latin_dominant_mixed_text():
-    assert normalize_homoglyphs("Hello а world", aggressive=False) == "Hello a world"
-    assert normalize_homoglyphs("Привет мир", aggressive=False) == "Привет мир"
+    assert normalize_homoglyphs("Hello а world") == "Hello a world"
+    assert normalize_homoglyphs("Привет мир") == "Привет мир"
     assert detect_mixed_scripts("Hello а world") is True
 
 
