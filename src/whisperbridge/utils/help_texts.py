@@ -27,7 +27,7 @@ HELP_TEXTS = {
     },
     "api.reasoning_effort": {
         "tooltip": "Controls reasoning effort for OpenAI text translation only; it does not affect OCR/vision requests.",
-        "detailed": "<b>Reasoning Effort</b><br>Applies only to OpenAI text translation requests. It is not sent for OCR/vision requests.<br><b>No override (model default):</b> do not send the reasoning_effort parameter.<br><b>none:</b> disable reasoning when supported.<br><b>minimal/low/medium/high/xhigh:</b> choose the level supported by the selected model."
+        "detailed": "<b>Reasoning Effort</b><br>Applies only to OpenAI text translation requests. It is not sent for OCR/vision requests.<br><b>No override (model default):</b> do not send the reasoning_effort parameter.<br><b>none:</b> do not reason, the fastest. Some models, such as GPT-6 Astra, refuse it: choose <b>low</b> for them.<br><b>low/medium/high/xhigh:</b> reason more, answer later."
     },
     "api.vision_model_openai": {
         "tooltip": "Model for OpenAI vision tasks (OCR with images).",

@@ -230,7 +230,7 @@ def test_reasoning_effort_choices_are_labelled(open_dialog):
     dialog = open_dialog()
 
     assert items(dialog.openai_reasoning_effort_combo) == [
-        "No override (model default)", "none", "minimal", "low", "medium", "high", "xhigh"
+        "No override (model default)", "none", "low", "medium", "high", "xhigh"
     ]
 
 

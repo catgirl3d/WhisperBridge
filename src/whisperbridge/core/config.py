@@ -126,7 +126,6 @@ OPENAI_MODEL_EXCLUDE_DEFAULT: List[str] = [
 OPENAI_REASONING_EFFORT_OPTIONS: List[str] = [
     "not_set",
     "none",
-    "minimal",
     "low",
     "medium",
     "high",
@@ -273,9 +272,11 @@ class Settings(BaseSettings):
     @classmethod
     def validate_openai_reasoning_effort(cls, v: str) -> str:
         """Validate the configured OpenAI reasoning effort."""
-        # Migrate the previous UI value without exposing it as an option again.
+        # Values of older versions
         if v == "auto":
             return "not_set"
+        if v == "minimal":
+            return "low"
         if v not in OPENAI_REASONING_EFFORT_OPTIONS:
             raise ValueError(
                 f"Invalid OpenAI reasoning effort: {v}. "

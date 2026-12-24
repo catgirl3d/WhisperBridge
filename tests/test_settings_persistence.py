@@ -107,6 +107,14 @@ def test_settings_written_by_older_versions_are_loaded(settings_file):
     assert settings.translator_font_size == 17
 
 
+def test_removed_reasoning_effort_does_not_reset_the_settings(settings_file):
+    settings_file.write_text(json.dumps({"openai_reasoning_effort": "minimal", "translator_font_size": 17}), encoding="utf-8")
+
+    settings = ConfigService().get_settings()
+
+    assert (settings.openai_reasoning_effort, settings.translator_font_size) == ("low", 17)
+
+
 def test_api_keys_in_json_are_ignored_and_erased_from_disk(settings_file, stored_keys):
     settings_file.write_text(json.dumps({"openai_api_key": "sk-plaintext", "translate_hotkey": "ctrl+alt+x"}), encoding="utf-8")
 

@@ -53,6 +53,7 @@ def test_openai_reasoning_effort_accepts_supported_values():
     assert Settings(openai_reasoning_effort="none").openai_reasoning_effort == "none"
     assert Settings(openai_reasoning_effort="xhigh").openai_reasoning_effort == "xhigh"
     assert Settings(openai_reasoning_effort="auto").openai_reasoning_effort == "not_set"
+    assert Settings(openai_reasoning_effort="minimal").openai_reasoning_effort == "low"
 
 
 def test_openai_reasoning_effort_rejects_unknown_values():
