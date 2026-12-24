@@ -10,6 +10,8 @@ import re
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..core.config import model_version
+
 
 __all__ = ["GoogleChatClientAdapter"]
 
@@ -65,6 +67,15 @@ class GoogleChatClientAdapter:
                         return True
         return False
 
+    def _config(self, model: str, system_instruction: Optional[str]) -> Any:
+        """Ask for little thinking: a translation needs no more, and by default Gemini 4 thinks long.
+
+        Models before Gemini 3 do not know thinking levels. A name without a version is a current model.
+        """
+        takes_levels = model.startswith("gemini-") and (model_version(model) or (3, 0)) >= (3, 0)
+        thinking = self._types.ThinkingConfig(thinking_level=self._types.ThinkingLevel.LOW) if takes_levels else None
+        return self._types.GenerateContentConfig(system_instruction=system_instruction, thinking_config=thinking)
+
     def _create_text_only(
         self,
         model: str,
@@ -87,14 +98,7 @@ class GoogleChatClientAdapter:
                 content_parts.append(str(message.get("content", "")))
         prompt = "\n\n".join(part for part in content_parts if part).strip() or "Hello"
 
-        # Configure generation parameters
-        config = self._types.GenerateContentConfig(
-            system_instruction=system_instruction,
-        )
-
-        # Add ThinkingConfig for Gemini 3 models
-        if model.startswith("gemini-3"):
-            config.thinking_config = self._types.ThinkingConfig(thinking_level=self._types.ThinkingLevel.LOW)
+        config = self._config(model, system_instruction)
 
         # Generate content with new SDK
         response = self._client.models.generate_content(
@@ -145,14 +149,7 @@ class GoogleChatClientAdapter:
         if not image_data:
             raise ValueError("No valid image data found in multimodal request")
 
-        # Configure generation parameters
-        config = self._types.GenerateContentConfig(
-            system_instruction=system_instruction,
-        )
-
-        # Add ThinkingConfig for Gemini 3 models
-        if model.startswith("gemini-3"):
-            config.thinking_config = self._types.ThinkingConfig(thinking_level=self._types.ThinkingLevel.LOW)
+        config = self._config(model, system_instruction)
 
         # Build multimodal content with text and image
         contents = [

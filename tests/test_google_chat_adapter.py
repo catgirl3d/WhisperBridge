@@ -5,16 +5,16 @@ Tests validate key behaviors without hitting real network.
 """
 
 import base64
+import json
 import httpx
 import pytest
-from types import SimpleNamespace
 
 from google.genai import types
 
 from whisperbridge.providers.google_chat_adapter import GoogleChatClientAdapter
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def fake_google_client():
     """Create a fake Google GenAI client for testing."""
     adapter = GoogleChatClientAdapter(api_key="fake-key-for-testing", timeout=30)
@@ -54,28 +54,6 @@ class TestTextOnlyRequests:
         
         # Assertions
         assert response.choices[0].message.content == "Test response text"
-    
-    def test_text_only_with_thinking_config(self, mocker, fake_google_client, mock_generate_content_response):
-        """Test that ThinkingConfig is set for Gemini 3 models."""
-        # Setup
-        messages = [{"role": "user", "content": "Test"}]
-        
-        mock_gen = mocker.patch.object(fake_google_client._client.models, 'generate_content', return_value=mock_generate_content_response)
-        
-        # Action
-        fake_google_client.chat.completions.create(
-            model="gemini-3-flash",
-            messages=messages
-        )
-        
-        # Assertions
-        assert mock_gen.called
-        call_args = mock_gen.call_args
-        config = call_args.kwargs.get('config')
-        assert config is not None
-        assert config.thinking_config is not None
-        assert config.thinking_config.thinking_level == fake_google_client._types.ThinkingLevel.LOW
-
 
     @pytest.mark.parametrize("reason, expected", [("STOP", "stop"), ("MAX_TOKENS", "length"), ("SAFETY", "SAFETY")])
     def test_finish_reason_is_said_the_way_openai_says_it(self, mocker, fake_google_client, reason, expected):
@@ -209,58 +187,6 @@ class TestMultimodalRequests:
         call_kwargs = mock_from_bytes.call_args.kwargs
         assert call_kwargs['mime_type'] == 'image/png'
         assert call_kwargs['data'] == png_data
-    
-    def test_multimodal_with_thinking_config(self, mocker, fake_google_client, mock_generate_content_response):
-        """Test that ThinkingConfig is set for Gemini 3 models in multimodal requests."""
-        # Setup
-        jpeg_data = b'\xff\xd8\xff\xe0\x00\x10JFIF'
-        jpeg_b64 = base64.b64encode(jpeg_data).decode('utf-8')
-        
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": "Analyze this image."},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{jpeg_b64}"}}
-                ]
-            }
-        ]
-        
-        # Mock Part.from_bytes to capture mime_type
-        mock_part = mocker.Mock()
-        mock_from_bytes = mocker.patch.object(
-            fake_google_client._types.Part,
-            'from_bytes',
-            return_value=mock_part
-        )
-        
-        mock_gen = mocker.patch.object(fake_google_client._client.models, 'generate_content', return_value=mock_generate_content_response)
-        
-        # Action
-        response = fake_google_client.chat.completions.create(
-            model="gemini-3-flash",
-            messages=messages
-        )
-        
-        # Assertions
-        assert response.choices[0].message.content == "Test response text"
-        assert mock_gen.called
-        call_args = mock_gen.call_args
-        contents = call_args.kwargs.get('contents')
-        assert contents is not None
-        assert len(contents) == 2  # text and image
-        
-        # Verify ThinkingConfig is set
-        config = call_args.kwargs.get('config')
-        assert config is not None
-        assert config.thinking_config is not None
-        assert config.thinking_config.thinking_level == fake_google_client._types.ThinkingLevel.LOW
-        
-        # Verify Part.from_bytes was called with correct mime_type
-        assert mock_from_bytes.called
-        call_kwargs = mock_from_bytes.call_args.kwargs
-        assert call_kwargs['mime_type'] == 'image/jpeg'
-        assert call_kwargs['data'] == jpeg_data
 
 
 class TestParseDataUrl:
@@ -399,3 +325,47 @@ def test_only_models_that_answer_generate_content_are_listed(monkeypatch, fake_g
     )
 
     assert [model.id for model in fake_google_client.models.list().data] == ["gemini-4-carbon", "gemma-4"]
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """The requests that would have gone to Google."""
+    bodies = []
+
+    def handle(_, request):
+        bodies.append(json.loads(request.read()))
+        return httpx.Response(200, json={}, request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    return bodies
+
+
+TEXT_AND_IMAGE = pytest.mark.parametrize("content", [
+    "some words",
+    [{"type": "text", "text": "some words"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}],
+], ids=["text", "image"])
+
+
+@TEXT_AND_IMAGE
+def test_instruction_goes_apart_from_the_text(sent, fake_google_client, content):
+    messages = [{"role": "system", "content": "translate this"}, {"role": "user", "content": content}]
+
+    fake_google_client.chat.completions.create(model="gemini-4-neon", messages=messages)
+
+    assert sent[0]["systemInstruction"]["parts"] == [{"text": "translate this"}]
+    assert sent[0]["contents"][0]["parts"][0] == {"text": "some words"}
+
+
+@TEXT_AND_IMAGE
+@pytest.mark.parametrize("model, thinking", [
+    ("gemini-2.5-flash", None),
+    ("gemini-3.8-flash", {"thinking_level": "LOW"}),
+    ("gemini-4-neon", {"thinking_level": "LOW"}),
+    ("gemini-10-argon", {"thinking_level": "LOW"}),
+    ("gemini-helium", {"thinking_level": "LOW"}),
+    ("gemma-4", None),
+])
+def test_current_models_are_asked_to_think_less(sent, fake_google_client, model, thinking, content):
+    fake_google_client.chat.completions.create(model=model, messages=[{"role": "user", "content": content}])
+
+    assert sent[0].get("generationConfig", {}).get("thinkingConfig") == thinking
