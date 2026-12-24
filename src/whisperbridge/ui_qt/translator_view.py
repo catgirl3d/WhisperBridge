@@ -406,14 +406,8 @@ class TranslatorView(QWidget):
         self.translated_panel.configure(compact, autohide)
 
     def set_font_size(self, font_size):
-        size = font_size or TRANSLATOR_FONT_SIZE_DEFAULT
         for text_edit in (self.original_text, self.translated_text):
-            if hasattr(text_edit, "apply_font_point_size"):
-                text_edit.apply_font_point_size(size)
-            else:
-                font = text_edit.font()
-                font.setPointSize(size)
-                text_edit.setFont(font)
+            text_edit.apply_font_point_size(font_size)
 
     def set_language_controls_visible(self, visible):
         for widget in (self.source_combo, self.target_combo, self.swap_btn):
