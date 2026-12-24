@@ -365,7 +365,9 @@ def test_instruction_goes_apart_from_the_text(sent, fake_google_client, content)
     ("gemini-helium", {"thinking_level": "LOW"}),
     ("gemma-4", None),
 ])
-def test_current_models_are_asked_to_think_less(sent, fake_google_client, model, thinking, content):
-    fake_google_client.chat.completions.create(model=model, messages=[{"role": "user", "content": content}])
+def test_only_current_models_get_the_thinking_level(sent, fake_google_client, model, thinking, content):
+    fake_google_client.chat.completions.create(
+        model=model, messages=[{"role": "user", "content": content}], reasoning_effort="low"
+    )
 
     assert sent[0].get("generationConfig", {}).get("thinkingConfig") == thinking

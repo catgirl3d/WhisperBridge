@@ -25,9 +25,13 @@ HELP_TEXTS = {
         "tooltip": "Maximum time to wait for API responses (seconds).",
         "detailed": "<b>API Timeout</b><br>How long to wait for the provider to respond. Increase if you have slow internet."
     },
-    "api.reasoning_effort": {
+    "api.reasoning_effort_openai": {
         "tooltip": "Controls reasoning effort for OpenAI text translation only; it does not affect OCR/vision requests.",
         "detailed": "<b>Reasoning Effort</b><br>Applies only to OpenAI text translation requests. It is not sent for OCR/vision requests.<br><b>No override (model default):</b> do not send the reasoning_effort parameter.<br><b>none:</b> do not reason, the fastest. Some models, such as GPT-6 Astra, refuse it: choose <b>low</b> for them.<br><b>low/medium/high/xhigh:</b> reason more, answer later."
+    },
+    "api.reasoning_effort_google": {
+        "tooltip": "How long Gemini thinks before it translates; it does not affect OCR/vision requests.",
+        "detailed": "<b>Reasoning Effort</b><br>Applies to translations and styles with Gemini 3 and newer. Gemini 2.5 does not know it and ignores it.<br><b>No override (model default):</b> the model decides. Gemini 4 thinks long then.<br><b>minimal:</b> almost no thinking, the fastest. Some models, such as Gemini 4 Neon and Gemini 3.8 Flash, refuse it: choose <b>low</b> for them.<br><b>low:</b> fast, good for most translations.<br><b>medium/high:</b> think more, answer later."
     },
     "api.vision_model_openai": {
         "tooltip": "Model for OpenAI vision tasks (OCR with images).",

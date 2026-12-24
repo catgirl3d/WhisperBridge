@@ -181,7 +181,7 @@ def test_stylist_tab_follows_the_provider_and_returns_after_cancel(open_dialog):
     "provider, key_label, rows",
     [
         ("openai", "OpenAI API Key:", {"Model:", "Reasoning Effort:", "OpenAI Vision Model:"}),
-        ("google", "Google API Key:", {"Model:", "Google Vision Model:"}),
+        ("google", "Google API Key:", {"Model:", "Reasoning Effort:", "Google Vision Model:"}),
         ("deepl", "DeepL API Key:", {"DeepL Plan:"}),
     ],
 )
@@ -197,7 +197,8 @@ def test_only_the_controls_of_the_provider_are_shown(open_dialog, provider, key_
     assert key_label in visible_labels(dialog)
     assert visible_labels(dialog) & provider_rows == rows
     assert dialog.model_combo.isVisible() == ("Model:" in rows)
-    assert dialog.openai_reasoning_effort_combo.isVisible() == ("Reasoning Effort:" in rows)
+    assert dialog.openai_reasoning_effort_combo.isVisible() == (provider == "openai")
+    assert dialog.google_reasoning_effort_combo.isVisible() == (provider == "google")
     assert dialog.openai_vision_model_combo.isVisible() == ("OpenAI Vision Model:" in rows)
     assert dialog.google_vision_model_edit.isVisible() == ("Google Vision Model:" in rows)
     assert dialog.deepl_plan_combo.isVisible() == ("DeepL Plan:" in rows)
@@ -231,6 +232,9 @@ def test_reasoning_effort_choices_are_labelled(open_dialog):
 
     assert items(dialog.openai_reasoning_effort_combo) == [
         "No override (model default)", "none", "low", "medium", "high", "xhigh"
+    ]
+    assert items(dialog.google_reasoning_effort_combo) == [
+        "No override (model default)", "minimal", "low", "medium", "high"
     ]
 
 
@@ -286,6 +290,7 @@ FORM = [
     ("api_provider", "google", "deepl", combo_data("api_provider_combo"), {}),
     ("api_timeout", 33, 44, spin("api_timeout_spin"), {}),
     ("openai_reasoning_effort", "high", "low", combo_data("openai_reasoning_effort_combo"), {}),
+    ("google_reasoning_effort", "high", "medium", combo_data("google_reasoning_effort_combo"), {"api_provider": "google"}),
     ("deepl_plan", "pro", "free", combo_text("deepl_plan_combo"), {"api_provider": "deepl"}),
     ("auto_swap_en_ru", True, False, check("ocr_auto_swap_checkbox"), {}),
     ("system_prompt", "stored prompt", "new prompt", text_area("system_prompt_edit"), {}),

@@ -100,6 +100,21 @@ def test_length_of_the_answer_is_left_to_the_model(provider, name):
     assert '"max' not in provider.requests[0].body
 
 
+@pytest.mark.parametrize("name, sent", [("openai", None), ("google", "LOW")])
+def test_chosen_reasoning_effort_is_only_for_text(provider, name, sent):
+    config_service.update_settings({
+        "api_provider": name, "google_api_key": "AQ." + "a" * 50, "google_vision_model": "gemini-4-neon",
+        "openai_reasoning_effort": "high", "google_reasoning_effort": "high",
+    })
+    get_api_manager().reinitialize()
+
+    assert recognize(screenshot()) == ("giraffe text", None)
+
+    body = sent_body(provider)
+    thinking = body.get("generationConfig", {}).get("thinkingConfig", {})
+    assert (body.get("reasoning_effort") or thinking.get("thinking_level")) == sent
+
+
 @pytest.mark.parametrize("answer, expected", [
     ("  two\nlines \n", "two\nlines"),
     ('"quoted"', '"quoted"'),

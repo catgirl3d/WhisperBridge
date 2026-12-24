@@ -212,12 +212,10 @@ class APIManager:
         )
         api_params: Dict[str, Any] = {"model": model, "messages": messages}
 
-        # Reasoning effort is intentionally limited to text translation;
-        # vision/OCR requests use make_vision_request and do not inherit it.
-        if selected_provider == APIProvider.OPENAI:
-            reasoning_effort = self.config_service.get_setting("openai_reasoning_effort") or "not_set"
-            if reasoning_effort != "not_set":
-                api_params["reasoning_effort"] = reasoning_effort
+        # Only for text: make_vision_request does not look at this setting
+        reasoning_effort = self.config_service.get_setting(f"{selected_provider.value}_reasoning_effort") or "not_set"
+        if reasoning_effort != "not_set":
+            api_params["reasoning_effort"] = reasoning_effort
 
         return self.make_request_sync(selected_provider, **api_params)
 
@@ -243,7 +241,9 @@ class APIManager:
         model = self._resolve_model(
             model_hint, missing_message="No vision model is selected. Choose one in the settings."
         )
-        return self.make_request_sync(selected_provider, model=model, messages=messages)
+        # By default Gemini thinks long, and reading a text needs no thinking
+        effort = {"reasoning_effort": "low"} if selected_provider == APIProvider.GOOGLE else {}
+        return self.make_request_sync(selected_provider, model=model, messages=messages, **effort)
 
     def extract_text_from_response(self, response: Any) -> str:
         """Text of the answer, "" if there is none. All providers answer in the OpenAI format.

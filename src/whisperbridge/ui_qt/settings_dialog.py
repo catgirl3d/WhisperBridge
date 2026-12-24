@@ -3,6 +3,7 @@ Settings dialog: one tab per configuration area. Saving writes only the values t
 """
 import sys
 from html import escape
+from typing import get_args
 
 from PySide6.QtCore import QPoint, QSignalBlocker, QTimer
 from PySide6.QtWidgets import (
@@ -33,6 +34,7 @@ from ..core.config import (
     API_TIMEOUT_MIN,
     BUILD_OCR_ENABLED,
     OPENAI_REASONING_EFFORT_OPTIONS,
+    GoogleReasoningEffort,
     Settings,
     is_llm_provider,
 )
@@ -48,6 +50,13 @@ from .workers import ApiTestWorker, ModelListWorker, UpdateCheckWorker, UpdateDo
 def _combo_data(combo: QComboBox):
     """(getter, setter) for a combo whose items carry the setting value as data."""
     return combo.currentData, lambda value: combo.setCurrentIndex(combo.findData(value))
+
+
+def _effort_combo(efforts) -> QComboBox:
+    combo = QComboBox()
+    for effort in efforts:
+        combo.addItem("No override (model default)" if effort == "not_set" else effort, effort)
+    return combo
 
 
 def _hint_label(label: QLabel, help_key: str) -> QWidget:
@@ -125,6 +134,7 @@ class SettingsDialog(QDialog, SettingsObserver):
             "api_provider": _combo_data(self.api_provider_combo),
             "api_timeout": (self.api_timeout_spin.value, self.api_timeout_spin.setValue),
             "openai_reasoning_effort": _combo_data(self.openai_reasoning_effort_combo),
+            "google_reasoning_effort": _combo_data(self.google_reasoning_effort_combo),
             "deepl_plan": (self.deepl_plan_combo.currentText, self.deepl_plan_combo.setCurrentText),
             "auto_swap_en_ru": (self.ocr_auto_swap_checkbox.isChecked, self.ocr_auto_swap_checkbox.setChecked),
             "system_prompt": (self.system_prompt_edit.toPlainText, self.system_prompt_edit.setPlainText),
@@ -205,12 +215,14 @@ class SettingsDialog(QDialog, SettingsObserver):
         self.model_status_label = QLabel(objectName="statusLabel")
         model_layout.addRow("", self.model_status_label)
 
-        self.openai_reasoning_effort_combo = QComboBox()
-        for value in OPENAI_REASONING_EFFORT_OPTIONS:
-            text = "No override (model default)" if value == "not_set" else value
-            self.openai_reasoning_effort_combo.addItem(text, value)
+        self.openai_reasoning_effort_combo = _effort_combo(OPENAI_REASONING_EFFORT_OPTIONS)
         model_layout.addRow(
-            _hint_label(QLabel("Reasoning Effort:"), "api.reasoning_effort"), self.openai_reasoning_effort_combo
+            _hint_label(QLabel("Reasoning Effort:"), "api.reasoning_effort_openai"), self.openai_reasoning_effort_combo
+        )
+
+        self.google_reasoning_effort_combo = _effort_combo(get_args(GoogleReasoningEffort))
+        model_layout.addRow(
+            _hint_label(QLabel("Reasoning Effort:"), "api.reasoning_effort_google"), self.google_reasoning_effort_combo
         )
 
         self.api_timeout_spin = QSpinBox(minimum=API_TIMEOUT_MIN, maximum=API_TIMEOUT_MAX)
@@ -492,6 +504,7 @@ class SettingsDialog(QDialog, SettingsObserver):
         for field, visible in (
             (self.model_combo, is_llm_provider(provider)),
             (self.openai_reasoning_effort_combo, provider == "openai"),
+            (self.google_reasoning_effort_combo, provider == "google"),
             (self.openai_vision_model_combo, provider == "openai"),
             (self.google_vision_model_edit, provider == "google"),
             (self.deepl_plan_combo, provider == "deepl"),

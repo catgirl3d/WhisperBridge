@@ -15,6 +15,7 @@ def test_settings_initialization():
     assert settings.openai_model == OPENAI_MODEL_POLICY.default_model
     assert settings.openai_vision_model == OPENAI_MODEL_POLICY.default_model
     assert settings.openai_reasoning_effort == "not_set"
+    assert settings.google_reasoning_effort == "low"
     assert settings.api_timeout == 30
 
 
@@ -56,10 +57,12 @@ def test_openai_reasoning_effort_accepts_supported_values():
     assert Settings(openai_reasoning_effort="minimal").openai_reasoning_effort == "low"
 
 
-def test_openai_reasoning_effort_rejects_unknown_values():
+def test_unknown_reasoning_efforts_are_rejected():
     """Unknown reasoning modes must not be persisted or sent to the API."""
     with pytest.raises(ValueError):
         Settings(openai_reasoning_effort="unsupported")
+    with pytest.raises(ValueError):
+        Settings(google_reasoning_effort="xhigh")
 
 
 def test_filter_openai_model_selection_keeps_supported_families():

@@ -114,6 +114,30 @@ def test_length_of_the_answer_is_left_to_the_model(provider, name):
     assert '"max' not in provider.requests[0].body
 
 
+@pytest.mark.parametrize("name, chosen, sent", [
+    ("openai", "not_set", None),
+    ("openai", "none", "none"),
+    ("openai", "high", "high"),
+    ("google", "not_set", None),
+    ("google", "minimal", "MINIMAL"),
+    ("google", "low", "LOW"),
+    ("google", "high", "HIGH"),
+])
+def test_chosen_reasoning_effort_is_sent(provider, name, chosen, sent):
+    other = {"openai": "google", "google": "openai"}[name]
+    config_service.update_settings({
+        "api_provider": name, "google_api_key": "AQ." + "a" * 50, "google_model": "gemini-4-neon",
+        f"{name}_reasoning_effort": chosen, f"{other}_reasoning_effort": "medium",
+    })
+    get_api_manager().reinitialize()
+
+    assert translate(ENGLISH).error is None
+
+    body = json.loads(provider.requests[0].body)
+    thinking = body.get("generationConfig", {}).get("thinkingConfig", {})
+    assert (body.get("reasoning_effort") or thinking.get("thinking_level")) == sent
+
+
 @pytest.mark.parametrize("text, source, target, form", [
     (ENGLISH, "auto", "de", {"text": [ENGLISH], "source_lang": ["EN"], "target_lang": ["DE"]}),
     (UKRAINIAN, "auto", "en", {"text": [UKRAINIAN], "source_lang": ["UK"], "target_lang": ["EN"]}),

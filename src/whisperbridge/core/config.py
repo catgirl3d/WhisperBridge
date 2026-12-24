@@ -9,7 +9,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from loguru import logger
 from pydantic import Field, field_validator
@@ -136,6 +136,9 @@ OPENAI_REASONING_EFFORT_OPTIONS: List[str] = [
     "xhigh",
 ]
 
+# How long Gemini 3 and newer think. Some models refuse "minimal". The library does not know "xhigh" yet
+GoogleReasoningEffort = Literal["not_set", "minimal", "low", "medium", "high"]
+
 
 class Settings(BaseSettings):
     """Application settings model with comprehensive validation."""
@@ -161,6 +164,10 @@ class Settings(BaseSettings):
         description="OpenAI reasoning effort; not_set omits the parameter from the request",
     )
     google_model: str = Field(default="gemini-2.5-flash", description="Default Google model")
+    google_reasoning_effort: GoogleReasoningEffort = Field(
+        default="low",
+        description="Google reasoning effort; not_set omits the parameter from the request",
+    )
     api_timeout: int = Field(default=API_TIMEOUT_DEFAULT, description="API request timeout in seconds")
     # Overlay UI-specific language selections (do not affect core behavior)
     # - ui_source_language: "auto" or explicit ISO code

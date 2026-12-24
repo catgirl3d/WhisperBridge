@@ -2,6 +2,10 @@
 
 What users notice, newest version first. The section of a version becomes the description of its release on GitHub.
 
+## v1.2.9 (unreleased)
+
+- Google: added a reasoning effort setting for Gemini 3 and newer. `low` is still the default, `minimal` is the fastest, and `medium` and `high` think longer about difficult texts.
+
 ## v1.2.8 — 2026-12-24
 
 - Google: the new API keys (they start with `AQ.`) are accepted now, and Gemini 4 works in full.

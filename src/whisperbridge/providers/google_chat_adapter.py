@@ -48,14 +48,15 @@ class GoogleChatClientAdapter:
         self,
         model: str,
         messages: List[Dict[str, Any]],
+        reasoning_effort: Optional[str] = None,
     ) -> Any:
         # Detect if this is a multimodal request
         is_multimodal = self._is_multimodal_request(messages)
         
         if is_multimodal:
-            return self._create_multimodal(model, messages)
+            return self._create_multimodal(model, messages, reasoning_effort)
         else:
-            return self._create_text_only(model, messages)
+            return self._create_text_only(model, messages, reasoning_effort)
 
     def _is_multimodal_request(self, messages: List[Dict[str, Any]]) -> bool:
         """Check if messages contain image content."""
@@ -67,19 +68,19 @@ class GoogleChatClientAdapter:
                         return True
         return False
 
-    def _config(self, model: str, system_instruction: Optional[str]) -> Any:
-        """Ask for little thinking: a translation needs no more, and by default Gemini 4 thinks long.
-
-        Models before Gemini 3 do not know thinking levels. A name without a version is a current model.
-        """
+    def _config(self, model: str, system_instruction: Optional[str], reasoning_effort: Optional[str]) -> Any:
+        """Models before Gemini 3 do not know thinking levels. A name without a version is a current model."""
         takes_levels = model.startswith("gemini-") and (model_version(model) or (3, 0)) >= (3, 0)
-        thinking = self._types.ThinkingConfig(thinking_level=self._types.ThinkingLevel.LOW) if takes_levels else None
+        thinking = None
+        if reasoning_effort and takes_levels:
+            thinking = self._types.ThinkingConfig(thinking_level=self._types.ThinkingLevel(reasoning_effort))
         return self._types.GenerateContentConfig(system_instruction=system_instruction, thinking_config=thinking)
 
     def _create_text_only(
         self,
         model: str,
         messages: List[Dict[str, Any]],
+        reasoning_effort: Optional[str],
     ) -> Any:
         """Handle text-only chat completion requests."""
         # Extract system instruction for native SDK support
@@ -98,7 +99,7 @@ class GoogleChatClientAdapter:
                 content_parts.append(str(message.get("content", "")))
         prompt = "\n\n".join(part for part in content_parts if part).strip() or "Hello"
 
-        config = self._config(model, system_instruction)
+        config = self._config(model, system_instruction, reasoning_effort)
 
         # Generate content with new SDK
         response = self._client.models.generate_content(
@@ -113,6 +114,7 @@ class GoogleChatClientAdapter:
         self,
         model: str,
         messages: List[Dict[str, Any]],
+        reasoning_effort: Optional[str],
     ) -> Any:
         """Handle multimodal (text + image) completion requests."""
         # Parse messages to extract system instruction, text, and image data
@@ -149,7 +151,7 @@ class GoogleChatClientAdapter:
         if not image_data:
             raise ValueError("No valid image data found in multimodal request")
 
-        config = self._config(model, system_instruction)
+        config = self._config(model, system_instruction, reasoning_effort)
 
         # Build multimodal content with text and image
         contents = [
