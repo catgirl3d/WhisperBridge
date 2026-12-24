@@ -87,8 +87,7 @@ class ModelManager:
 
     def _is_excluded(self, model_id: str, exclude_terms: List[str]) -> bool:
         lowered = model_id.lower()
-        # Check for prefix-based exclusions (starts with) and substring-based exclusions (contains)
-        return any(lowered.startswith(term) or term in lowered for term in exclude_terms)
+        return any(term in lowered for term in exclude_terms)
 
     def _sort_openai_models(self, model_ids: List[str]) -> List[str]:
         def _extract_version_parts(model_id: str) -> tuple[int, int, int]:
