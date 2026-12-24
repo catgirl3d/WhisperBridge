@@ -15,6 +15,7 @@ import openai
 import pytest
 from openai.types.chat import ChatCompletion
 
+from whisperbridge.core.api_manager.errors import IncompleteAnswer
 from whisperbridge.core.config import Settings
 from whisperbridge.core.provider_catalog import APIProvider
 
@@ -500,6 +501,19 @@ class TestExtractTextFromResponse:
         )
 
         assert api_manager.extract_text_from_response(response) == text
+
+    @pytest.mark.parametrize("reason", ["length", "content_filter"])
+    @pytest.mark.parametrize(("content", "text"), [("half", "half"), (None, "")])
+    def test_answer_the_model_did_not_finish(self, api_manager, reason, content, text):
+        choice = {"message": {"role": "assistant", "content": content}, "finish_reason": reason, "index": 0}
+        response = ChatCompletion.model_validate(
+            {"id": "1", "object": "chat.completion", "created": 0, "model": "m", "choices": [choice]}
+        )
+
+        with pytest.raises(IncompleteAnswer) as raised:
+            api_manager.extract_text_from_response(response)
+
+        assert (raised.value.text, raised.value.reason) == (text, reason)
 
 
 class TestShutdown:

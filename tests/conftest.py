@@ -134,13 +134,15 @@ def provider(monkeypatch):
     """Fake network under the real app: what the provider replies, and what was sent to it.
 
     `answer` is the content of the reply, `has_choices` whether the reply has choices at all, `status` its HTTP status,
-    `error` what an unsuccessful reply says.
+    `error` what an unsuccessful reply says, `finish_reason` why the model stopped, in the words of the provider;
+    None is a normal end.
     """
     from whisperbridge.core import api_manager as api_manager_module
     from whisperbridge.services import translation_service as translation_module
     from whisperbridge.services.config_service import config_service
 
-    fake = SimpleNamespace(answer="giraffe text", has_choices=True, status=200, error={"message": "rejected"}, requests=[])
+    fake = SimpleNamespace(answer="giraffe text", has_choices=True, status=200, error={"message": "rejected"}, finish_reason=None,
+                           requests=[])
 
     def handle(_transport, request):
         fake.requests.append(SimpleNamespace(url=str(request.url), body=request.read().decode()))
@@ -151,9 +153,10 @@ def provider(monkeypatch):
             return httpx.Response(200, json={"translations": [{"text": fake.answer}]}, request=request)
         if "googleapis" in request.url.host:
             content = {"parts": [{"text": fake.answer}], "role": "model"}
-            candidates = [{"content": content, "finishReason": "STOP"}] if fake.has_choices else []
+            candidates = [{"content": content, "finishReason": fake.finish_reason or "STOP"}] if fake.has_choices else []
             return httpx.Response(200, json={"candidates": candidates}, request=request)
-        choices = [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": fake.answer}}]
+        message = {"role": "assistant", "content": fake.answer}
+        choices = [{"index": 0, "finish_reason": fake.finish_reason or "stop", "message": message}]
         body = {"id": "1", "object": "chat.completion", "created": 0, "model": "m",
                 "choices": choices if fake.has_choices else []}
         return httpx.Response(200, content=json.dumps(body), headers={"content-type": "application/json"}, request=request)
@@ -199,6 +202,7 @@ def mock_openai_response(mocker):
     mock_response = mocker.Mock()
     mock_response.choices = [mocker.Mock()]
     mock_response.choices[0].message.content = "Test response"
+    mock_response.choices[0].finish_reason = "stop"
     return mock_response
 
 
@@ -208,6 +212,7 @@ def mock_deepl_response(mocker):
     mock_response = mocker.Mock()
     mock_response.choices = [mocker.Mock()]
     mock_response.choices[0].message.content = "Translated text"
+    mock_response.choices[0].finish_reason = "stop"
     return mock_response
 
 

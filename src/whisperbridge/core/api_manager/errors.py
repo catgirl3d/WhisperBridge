@@ -5,6 +5,7 @@ This module contains:
 - APIErrorType enum for categorizing errors
 - APIError dataclass for error information
 - requires_initialization decorator
+- IncompleteAnswer exception for an answer the model did not finish
 - classify_error function for error classification
 - is_retryable function for the retry decision
 """
@@ -25,6 +26,7 @@ class APIErrorType(str, Enum):
     NETWORK = "Network error"
     TIMEOUT = "Request timed out"
     SERVER_ERROR = "Server error"
+    CUT_OFF = "Answer cut off"
     UNKNOWN = "Failed"
 
 
@@ -34,6 +36,15 @@ class APIError:
 
     error_type: APIErrorType
     message: str
+
+
+class IncompleteAnswer(Exception):
+    """The model stopped before the end of its answer. `text` is what it had written by then."""
+
+    def __init__(self, text: str, reason: str):
+        super().__init__(f"The model stopped before the end of its answer: {reason}")
+        self.text = text
+        self.reason = reason
 
 
 def requires_initialization(func):
@@ -65,6 +76,9 @@ def _error_type(error: Exception) -> APIErrorType:
         return APIErrorType.TIMEOUT
     if isinstance(error, (openai.APIConnectionError, httpx.NetworkError, httpx.RemoteProtocolError)):
         return APIErrorType.NETWORK
+
+    if isinstance(error, IncompleteAnswer) and error.reason == "length":  # any other reason has to be explained
+        return APIErrorType.CUT_OFF
 
     # The errors of OpenAI, Google and httpx (DeepL) all keep the HTTP response
     status = getattr(getattr(error, "response", None), "status_code", None)
@@ -116,6 +130,7 @@ def is_retryable(error: Exception) -> bool:
 __all__ = [
     "APIErrorType",
     "APIError",
+    "IncompleteAnswer",
     "requires_initialization",
     "classify_error",
     "is_retryable",

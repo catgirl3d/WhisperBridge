@@ -19,7 +19,7 @@ from tenacity import (
 
 from ..model_limits import get_model_max_completion_tokens
 from ...services.config_service import ConfigService
-from .errors import classify_error, is_retryable, requires_initialization
+from .errors import IncompleteAnswer, classify_error, is_retryable, requires_initialization
 from .models import ModelManager
 from .providers import ProviderRegistry
 from ..provider_catalog import APIProvider
@@ -255,8 +255,17 @@ class APIManager:
         return self.make_request_sync(selected_provider, **self._build_llm_params(model, messages))
 
     def extract_text_from_response(self, response: Any) -> str:
-        """Text of the answer, "" if there is none. All providers answer in the OpenAI format."""
-        return (response.choices[0].message.content or "") if response.choices else ""
+        """Text of the answer, "" if there is none. All providers answer in the OpenAI format.
+
+        Raises IncompleteAnswer if the model did not get to the end.
+        """
+        if not response.choices:
+            return ""
+        choice = response.choices[0]
+        text = choice.message.content or ""
+        if choice.finish_reason not in ("stop", None):
+            raise IncompleteAnswer(text, choice.finish_reason)
+        return text
 
     @requires_initialization
     def get_available_models_sync(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> List[str]:

@@ -185,8 +185,8 @@ class UIService:
         """Show the copy-translate result, then copy the translation if the settings ask for it."""
         self.show_overlay_window(original_text, translated_text, "copy_translate", error)
 
-        # pyperclip.copy("") would wipe the clipboard
-        if translated_text and config_service.get_settings().auto_copy_translated:
+        # Neither half a translation nor "", which would wipe the clipboard
+        if translated_text and not error and config_service.get_settings().auto_copy_translated:
             pyperclip.copy(translated_text)
             logger.info("Translated text copied to clipboard (auto_copy_translated enabled)")
 

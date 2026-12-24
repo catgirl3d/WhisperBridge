@@ -307,9 +307,44 @@ def test_without_any_client_the_request_fails(provider, request_text):
     assert provider.requests == []
 
 
-def test_answer_without_choices_is_an_empty_text(provider):
+def use_google():
+    config_service.update_settings({
+        "api_provider": "google", "google_api_key": "AIza" + "x" * 35, "google_model": "gemini-own-model",
+    })
+    get_api_manager().reinitialize()
+
+
+@pytest.mark.parametrize("name", ["openai", "google"])
+def test_answer_without_choices_is_an_empty_text(provider, name):
+    if name == "google":
+        use_google()
     provider.has_choices = False
 
     response = translate(ENGLISH)
 
     assert (response.success, response.translated_text) == (True, "")
+
+
+@pytest.mark.parametrize("request_text", [translate, style])
+@pytest.mark.parametrize("name, reason", [("openai", "length"), ("google", "MAX_TOKENS")])
+def test_cut_off_answer_has_the_text_and_the_error(provider, request_text, name, reason):
+    if name == "google":
+        use_google()
+    provider.finish_reason = reason
+
+    response = request_text(ENGLISH)
+
+    assert (response.success, response.translated_text) == (False, "giraffe text")
+    assert response.error.error_type == APIErrorType.CUT_OFF
+    assert len(provider.requests) == 1
+
+
+def test_filtered_answer_is_explained(provider):
+    provider.finish_reason = "content_filter"
+
+    response = translate(ENGLISH)
+
+    assert (response.success, response.translated_text) == (False, "giraffe text")
+    assert response.error.error_type == APIErrorType.UNKNOWN
+    assert "content_filter" in response.error.message
+    assert len(provider.requests) == 1

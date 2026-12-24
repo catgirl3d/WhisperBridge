@@ -115,7 +115,7 @@ class TestWorkers:
         worker.finished.connect(lambda *args: results.append(list(args)))
         worker.run()
 
-        assert results == [[True, "Привет мир"]]
+        assert results == [["Привет мир", None]]
         mock_service.translate_text.assert_called_once_with(
             "Hello world",
             ui_source_lang="en",
@@ -140,7 +140,7 @@ class TestWorkers:
         worker.finished.connect(lambda *args: results.append(list(args)))
         worker.run()
 
-        assert results == [[True, "Formal Hello"]]
+        assert results == [["Formal Hello", None]]
         mock_service.style_text.assert_called_once_with(
             "Hello",
             style_name="Formal",
@@ -163,7 +163,7 @@ class TestWorkers:
 
         worker.run()
 
-        assert results == [(False, APIError(APIErrorType.QUOTA_EXCEEDED, "quota exceeded"))]
+        assert results == [("", APIError(APIErrorType.QUOTA_EXCEEDED, "quota exceeded"))]
 
     @pytest.mark.parametrize("worker_name, args", [("TranslationWorker", ("Hello", "en", "ru")), ("StyleWorker", ("Hello", "Formal"))])
     def test_provider_error_passes_the_service_with_its_type(self, qapp, mocker, worker_name, args):
@@ -180,7 +180,7 @@ class TestWorkers:
 
         worker.run()
 
-        assert results == [(False, APIError(APIErrorType.TIMEOUT, "The read operation timed out"))]
+        assert results == [("", APIError(APIErrorType.TIMEOUT, "The read operation timed out"))]
 
     def test_update_download_can_be_cancelled(self, mocker):
         """Closing the app must not wait for the rest of the file."""

@@ -76,7 +76,8 @@ class CaptureOcrTranslateWorker(QObject):
                 response = get_translation_service().translate_text(
                     text, ui_source_lang=settings.ui_source_language, ui_target_lang=settings.ui_target_language
                 )
-                translation, error = response.translated_text, response.error
+                translation = response.translated_text
+                error = response.error or error  # the recognized text may be cut off too
         except Exception as e:  # not expected: both services return their errors
             logger.exception("Failed to recognize or translate the selected area")
             error = classify_error(e)
@@ -190,19 +191,17 @@ def _run_translation_service_request(worker: QObject, call):
     """Emit the result of a translation-service call. It has to be emitted in any case: the thread ends only after that."""
     try:
         response = call(get_translation_service())
-        if response.success:
-            worker.finished.emit(True, response.translated_text)
-        else:
-            worker.finished.emit(False, response.error)
+        text, error = response.translated_text, response.error
     except Exception as e:
         logger.exception(f"{type(worker).__name__} failed: {e}")
-        worker.finished.emit(False, classify_error(e))
+        text, error = "", classify_error(e)
+    worker.finished.emit(text, error)
 
 
 class TranslationWorker(QObject):
     """Worker for translating text in a background QThread."""
 
-    finished = Signal(bool, object)  # success, text or APIError
+    finished = Signal(str, object)  # text, APIError or None; both if the answer is cut off
 
     def __init__(self, text_to_translate: str, ui_source_lang: str, ui_target_lang: str):
         super().__init__()
@@ -225,7 +224,7 @@ class TranslationWorker(QObject):
 class StyleWorker(QObject):
     """Worker for styling (rewriting) text using presets in a background QThread."""
 
-    finished = Signal(bool, object)  # success, text or APIError
+    finished = Signal(str, object)  # text, APIError or None; both if the answer is cut off
 
     def __init__(self, text_to_style: str, style_name: str):
         super().__init__()

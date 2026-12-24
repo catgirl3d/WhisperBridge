@@ -7,7 +7,7 @@ from loguru import logger
 from PIL import Image
 
 from ..core.api_manager import get_api_manager
-from ..core.api_manager.errors import APIError, APIErrorType, classify_error
+from ..core.api_manager.errors import APIError, APIErrorType, IncompleteAnswer, classify_error
 from ..utils.image_utils import to_data_url_jpeg
 from .config_service import config_service
 
@@ -21,7 +21,7 @@ class OCRResult:
 
 
 def recognize_text(image: Image.Image) -> OCRResult:
-    """Never raises: a failed request, or an image without text, is a result with an error."""
+    """Never raises: a failed request, or an image without text, is a result with an error. A cut off answer has both."""
     logger.info(f"Recognizing text in an image of {image.width}x{image.height}")
     try:
         settings = config_service.get_settings()
@@ -42,7 +42,7 @@ def recognize_text(image: Image.Image) -> OCRResult:
         text = api_manager.extract_text_from_response(response).strip()
     except Exception as e:
         logger.error(f"Text recognition failed: {e}")
-        return OCRResult(error=classify_error(e))
+        return OCRResult(e.text.strip() if isinstance(e, IncompleteAnswer) else "", classify_error(e))
 
     logger.info(f"Recognized {len(text)} characters")
     if not text:

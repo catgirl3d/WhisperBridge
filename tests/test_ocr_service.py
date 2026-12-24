@@ -106,6 +106,15 @@ def test_answer_without_text_is_an_error(provider, answer, has_choices):
     assert recognize(screenshot()) == ("", NO_TEXT)
 
 
+def test_cut_off_answer_has_the_text_and_the_error(provider):
+    provider.finish_reason = "length"
+
+    text, error = recognize(screenshot())
+
+    assert (text, error.error_type) == ("giraffe text", APIErrorType.CUT_OFF)
+    assert len(provider.requests) == 1
+
+
 @pytest.mark.parametrize("status, error_type, attempts", [
     (401, APIErrorType.UNKNOWN, 1),
     (429, APIErrorType.RATE_LIMIT, 3),

@@ -6,7 +6,7 @@ from typing import Optional
 from loguru import logger
 
 from ..core.api_manager import get_api_manager
-from ..core.api_manager.errors import APIError, classify_error
+from ..core.api_manager.errors import APIError, IncompleteAnswer, classify_error
 from ..core.config import is_llm_provider
 from ..utils.language_utils import detect_language
 from .config_service import config_service
@@ -25,7 +25,7 @@ class TranslationResponse:
 
 
 class TranslationService:
-    """Never raises: a failed request is a response with an error."""
+    """Never raises: a failed request is a response with an error. A cut off answer has both the text and the error."""
 
     def __init__(self):
         self._api_manager = get_api_manager()
@@ -49,7 +49,7 @@ class TranslationService:
             return TranslationResponse(success=True, translated_text=translated)
         except Exception as e:
             logger.error(f"Translation failed: {e}")
-            return TranslationResponse(success=False, error=classify_error(e))
+            return self._failed(e)
 
     def style_text(self, text: str, style_name: str) -> TranslationResponse:
         """Rewrite the text in one of the styles from the settings, in its own language."""
@@ -63,7 +63,7 @@ class TranslationService:
             return TranslationResponse(success=True, translated_text=rewritten)
         except Exception as e:
             logger.error(f"Styling failed: {e}")
-            return TranslationResponse(success=False, error=classify_error(e))
+            return self._failed(e)
 
     @staticmethod
     def _choose_languages(text: str, source: str, target: str) -> tuple[str, str]:
@@ -108,6 +108,11 @@ class TranslationService:
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             model_hint=getattr(settings, f"{settings.api_provider}_model"),
         )
+
+    @staticmethod
+    def _failed(error: Exception) -> TranslationResponse:
+        text = error.text.strip() if isinstance(error, IncompleteAnswer) else ""
+        return TranslationResponse(success=False, translated_text=text, error=classify_error(error))
 
     def _send(self, messages: list[dict], **kwargs) -> str:
         response = self._api_manager.make_translation_request(messages=messages, **kwargs)

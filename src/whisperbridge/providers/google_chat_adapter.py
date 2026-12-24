@@ -108,9 +108,7 @@ class GoogleChatClientAdapter:
             config=config
         )
 
-        # The same format as OpenAI answers in
-        text = self._extract_text(response)
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+        return self._to_openai_format(response)
 
     def _create_multimodal(
         self,
@@ -177,23 +175,15 @@ class GoogleChatClientAdapter:
             config=config
         )
 
-        # The same format as OpenAI answers in
-        text = self._extract_text(response)
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+        return self._to_openai_format(response)
 
-    def _extract_text(self, response: Any) -> str:
-        """Extract text from SDK response with safety filter handling."""
-        try:
-            return response.text or ""
-        except (ValueError, AttributeError):
-            # Response blocked by safety filters, empty content, or missing attributes
-            if hasattr(response, "candidates") and response.candidates:
-                for candidate in response.candidates:
-                    if hasattr(candidate, "content") and hasattr(candidate.content, "parts"):
-                        for part in candidate.content.parts:
-                            if hasattr(part, "text") and part.text:
-                                return part.text
-            return ""
+    @staticmethod
+    def _to_openai_format(response: Any) -> Any:
+        reason = response.candidates[0].finish_reason if response.candidates else None
+        if reason:
+            reason = {"STOP": "stop", "MAX_TOKENS": "length"}.get(reason.value, reason.value)
+        message = SimpleNamespace(content=response.text or "")
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=reason)])
 
     def _parse_data_url(self, data_url: str) -> Tuple[bytes, str]:
         """Parse a data URL and return the decoded bytes and MIME type.

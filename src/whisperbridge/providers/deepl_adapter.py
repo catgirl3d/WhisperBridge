@@ -91,4 +91,5 @@ class DeepLClientAdapter:
             payload = resp.json()
         translations = payload.get("translations") or []
         translated_text = translations[0].get("text", "") if translations else ""
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=translated_text))])
+        message = SimpleNamespace(content=translated_text)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")])

@@ -30,14 +30,14 @@ from whisperbridge.ui_qt.workers import (
 class ManualCompletionWorker(QObject):
     """Test-only worker for setup and cleanup without translation execution."""
 
-    finished = Signal(bool, object)
+    finished = Signal(str, object)
 
     def run(self):
         pass
 
     @Slot()
     def complete_success(self):
-        self.finished.emit(True, "result")
+        self.finished.emit("result", None)
 
 
 class UncancellableWorker(QObject):
@@ -58,7 +58,7 @@ class UncancellableWorker(QObject):
 class CancellableCompletionWorker(QObject):
     """Test worker that remains active until cancellation is requested."""
 
-    finished = Signal(bool, object)
+    finished = Signal(str, object)
 
     def __init__(self):
         super().__init__()
@@ -72,7 +72,7 @@ class CancellableCompletionWorker(QObject):
         self.started.set()
         while not self._cancel_requested:
             time.sleep(0.005)
-        self.finished.emit(True, "cancelled")
+        self.finished.emit("cancelled", None)
 
 
 # --- Qt Integration Tests ---
@@ -139,7 +139,7 @@ class TestQtIntegration:
         def translate(text, **_):
             started[text].set()
             release[text].wait(5)
-            return Mock(success=True, translated_text=f"{text} translated")
+            return TranslationResponse(success=True, translated_text=f"{text} translated")
 
         service = mocker.patch("whisperbridge.ui_qt.workers.get_translation_service").return_value
         service.translate_text = translate
@@ -173,7 +173,7 @@ class TestQtIntegration:
         def translate(_text, **_):
             started.set()
             release.wait(5)
-            return Mock(success=True, translated_text="old translation")
+            return TranslationResponse(success=True, translated_text="old translation")
 
         service = mocker.patch("whisperbridge.ui_qt.workers.get_translation_service").return_value
         service.translate_text = translate
@@ -270,7 +270,7 @@ class TestQtIntegration:
         def blocking_translate(*_args, **_kwargs):
             started.set()
             release.wait(5)
-            return Mock(success=True, translated_text="late")
+            return TranslationResponse(success=True, translated_text="late")
 
         mock_service = Mock()
         mock_service.translate_text = Mock(side_effect=blocking_translate)
@@ -325,7 +325,7 @@ class TestQtIntegration:
         ready_overlay.setup_worker.assert_called_once_with(StyleWorker, "hello", "Friendly")
         assert view.translate_btn.text().startswith("  Styling")
 
-        ready_overlay._on_translation_finished(True, "hi there")
+        ready_overlay._on_translation_finished("hi there", None)
         assert view.translate_btn.text() == "  Style"
         assert not ready_overlay._loading_timer.isActive()
 
@@ -366,7 +366,7 @@ class TestQtIntegration:
         view.translate_btn.click()
         assert view.status_label.text() == "Cancelled"
 
-        ready_overlay._on_translation_finished(True, "late result")
+        ready_overlay._on_translation_finished("late result", None)
 
         assert view.translated_text.toPlainText() == ""
         assert view.status_label.text() == "Cancelled"
@@ -374,7 +374,7 @@ class TestQtIntegration:
     def test_empty_response_is_not_reported_as_completed(self, ready_overlay):
         ready_overlay.view.translate_btn.click()
 
-        ready_overlay._on_translation_finished(True, "  ")
+        ready_overlay._on_translation_finished("  ", None)
 
         assert ready_overlay.view.status_label.text() == "Model returned empty response"
 
@@ -384,7 +384,7 @@ class TestQtIntegration:
         overlay._translation_start_time = time.time() - 0.1
         error = APIError(APIErrorType.QUOTA_EXCEEDED, "quota exceeded: billing limit reached")
 
-        overlay._on_translation_finished(False, error)
+        overlay._on_translation_finished("", error)
 
         assert "quota exceeded" in overlay.view.status_label.text().lower()
         assert overlay.findChildren(QMessageBox) == []
@@ -395,7 +395,7 @@ class TestQtIntegration:
         overlay._translation_start_time = time.time() - 0.1
         error_message = "unexpected translator explosion"
 
-        overlay._on_translation_finished(False, APIError(APIErrorType.UNKNOWN, error_message))
+        overlay._on_translation_finished("", APIError(APIErrorType.UNKNOWN, error_message))
 
         assert overlay.view.status_label.text().startswith("Failed (")
         (box,) = overlay.findChildren(QMessageBox)
@@ -407,7 +407,7 @@ class TestQtIntegration:
         """Successful completion should populate translated text and show completion timing."""
         overlay._translation_start_time = time.time() - 0.1
 
-        overlay._on_translation_finished(True, "Hola")
+        overlay._on_translation_finished("Hola", None)
 
         assert overlay.view.translated_text.toPlainText() == "Hola"
         assert overlay.view.status_label.text().startswith("Completed in ")
@@ -421,7 +421,7 @@ class TestQtIntegration:
         copy_text = mocker.patch("whisperbridge.ui_qt.overlay_window.pyperclip.copy")
         overlay._translation_start_time = time.time()
 
-        overlay._on_translation_finished(True, "Hola")
+        overlay._on_translation_finished("Hola", None)
 
         assert copy_text.call_args_list == ([mocker.call("Hola")] if auto_copy else [])
 
@@ -432,10 +432,33 @@ class TestQtIntegration:
         )
         overlay._translation_start_time = time.time()
 
-        overlay._on_translation_finished(True, "Hola")
+        overlay._on_translation_finished("Hola", None)
 
         assert overlay.view.translated_text.toPlainText() == "Hola"
         assert overlay.view.status_label.text() == "Clipboard is busy"
+
+    def test_cut_off_answer_is_shown_but_not_copied(self, overlay, mocker):
+        config_service.update_settings({"auto_copy_translated_overlay": True})
+        copy_text = mocker.patch("whisperbridge.ui_qt.overlay_window.pyperclip.copy")
+        overlay._translation_start_time = time.time()
+
+        overlay._on_translation_finished("half", APIError(APIErrorType.CUT_OFF, "details"))
+
+        assert overlay.view.translated_text.toPlainText() == "half"
+        assert overlay.view.status_label.text().startswith("Answer cut off (")
+        assert overlay.findChildren(QMessageBox) == []
+        copy_text.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("error_type", "shown"), [(APIErrorType.CUT_OFF, ""), (APIErrorType.NETWORK, "older translation")]
+    )
+    def test_answer_without_text_clears_the_older_translation_only_if_cut_off(self, overlay, error_type, shown):
+        overlay.view.translated_text.setPlainText("older translation")
+        overlay._translation_start_time = time.time()
+
+        overlay._on_translation_finished("", APIError(error_type, "details"))
+
+        assert overlay.view.translated_text.toPlainText() == shown
 
     # --- Memory Leak Tests ---
 
@@ -497,7 +520,7 @@ class TestQtIntegration:
         finished_spy = QSignalSpy(worker.finished)
         worker.run()
         assert finished_spy.count() == 1
-        assert finished_spy.at(0) == [False, APIError(APIErrorType.UNKNOWN, "Service unavailable")]
+        assert finished_spy.at(0) == ["", APIError(APIErrorType.UNKNOWN, "Service unavailable")]
 
     def test_style_worker_service_error(self, qtbot, mocker):
         """Test StyleWorker handles service errors."""
@@ -509,7 +532,7 @@ class TestQtIntegration:
         finished_spy = QSignalSpy(worker.finished)
         worker.run()
         assert finished_spy.count() == 1
-        assert finished_spy.at(0) == [False, APIError(APIErrorType.UNKNOWN, "Service unavailable")]
+        assert finished_spy.at(0) == ["", APIError(APIErrorType.UNKNOWN, "Service unavailable")]
 
 
 class TestCaptureOcrTranslateWorker:
@@ -557,6 +580,12 @@ class TestCaptureOcrTranslateWorker:
         services.translation.translate_text.return_value = TranslationResponse(success=False, error=error)
 
         assert self._result(CaptureOcrTranslateWorker(object())) == ["original", "", error]
+
+    def test_cut_off_recognition_is_still_named_after_a_good_translation(self, services):
+        error = APIError(APIErrorType.CUT_OFF, "details")
+        services.recognize.return_value = OCRResult("original", error)
+
+        assert self._result(CaptureOcrTranslateWorker(object())) == ["original", "translated", error]
 
     def test_cancel_before_the_start_recognizes_nothing(self, services):
         worker = CaptureOcrTranslateWorker(object())

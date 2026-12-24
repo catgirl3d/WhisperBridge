@@ -343,25 +343,27 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
                 TranslationWorker, text, self.view.source_combo.currentData(), self.view.target_combo.currentData()
             )
 
-    def _on_translation_finished(self, success: bool, result):
-        """Show the result of a background request: the text, or an APIError when it failed."""
+    def _on_translation_finished(self, text: str, error: Optional[APIError]):
+        """Show the result of a background request. A cut off answer comes with both the text and the error."""
         if self._translation_start_time is None:
             return  # canceled while the result was already on its way
 
         elapsed = f"{time.time() - self._translation_start_time:.1f}s"
         self._end_request()
 
-        if not success:
-            self._show_error(result, f" ({elapsed})")
+        if error:
+            if text or error.error_type == APIErrorType.CUT_OFF:
+                self.view.translated_text.setPlainText(text)
+            self._show_error(error, f" ({elapsed})")
             return
 
-        if not result.strip():
+        if not text.strip():
             logger.warning("Model returned empty translation response")
             self.view.translated_text.clear()
             self.view.set_status(EMPTY_RESPONSE_STATUS, "error")
             return
 
-        self.view.translated_text.setPlainText(result)
+        self.view.translated_text.setPlainText(text)
         self.view.set_status(f"Completed in {elapsed}", "default")
         if config_service.get_settings().auto_copy_translated_overlay:
             self._copy_translated_to_clipboard()

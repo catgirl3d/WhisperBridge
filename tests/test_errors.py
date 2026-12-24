@@ -17,6 +17,7 @@ import pytest
 from whisperbridge.core.api_manager.errors import (
     APIError,
     APIErrorType,
+    IncompleteAnswer,
     classify_error,
     is_retryable,
     requires_initialization,
@@ -144,3 +145,12 @@ class TestRequiresInitializationDecorator:
 
         # Assert
         assert result == "success"
+
+
+@pytest.mark.parametrize("reason, error_type", [("length", APIErrorType.CUT_OFF), ("content_filter", APIErrorType.UNKNOWN)])
+def test_incomplete_answer(reason, error_type):
+    error = IncompleteAnswer("half", reason)
+
+    assert classify_error(error) == APIError(error_type, f"The model stopped before the end of its answer: {reason}")
+    assert "half" not in classify_error(error).message
+    assert not is_retryable(error)

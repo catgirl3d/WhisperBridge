@@ -5,6 +5,7 @@ import threading
 import pytest
 from PySide6.QtWidgets import QSystemTrayIcon
 
+from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services import ui_service
 from whisperbridge.services.config_service import config_service
 from whisperbridge.ui_qt.tray import TrayManager
@@ -56,6 +57,18 @@ def test_copy_translate_shows_the_result_and_copies_it_if_asked(ui, mocker, tran
     view = ui.overlay_windows["copy_translate"].view
     assert (view.original_text.toPlainText(), view.translated_text.toPlainText()) == ("selected text", translated)
     assert [call.args[0] for call in copy.call_args_list] == copied
+
+
+def test_cut_off_copy_translate_is_shown_but_not_copied(ui, mocker):
+    copy = mocker.patch.object(ui_service.pyperclip, "copy")
+    config_service.update_settings({"auto_copy_translated": True, "openai_api_key": "sk-" + "a" * 48})
+
+    ui.handle_copy_translate("selected text", "half", APIError(APIErrorType.CUT_OFF, "details"))
+
+    view = ui.overlay_windows["copy_translate"].view
+    assert view.translated_text.toPlainText() == "half"
+    assert view.status_label.text() == "Answer cut off"
+    copy.assert_not_called()
 
 
 def test_reader_window_shows_the_translation(ui):

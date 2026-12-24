@@ -80,6 +80,19 @@ def test_rejected_request_logs_the_reason_without_the_text(provider, log):
         assert any(failure in line and "rejected" in line for line in log)
 
 
+def test_cut_off_answer_is_not_logged(provider, log):
+    provider.finish_reason = "length"
+    service = translation_module.get_translation_service()
+
+    assert service.translate_text(f"{SOURCE} runs", "en", "ru").translated_text == f"{ANSWER} text"
+    assert service.style_text(f"{SOURCE} runs", "Formal").translated_text == f"{ANSWER} text"
+    assert recognize_text(Image.new("RGB", (8, 8))).text == f"{ANSWER} text"
+
+    _assert_private(log)
+    for failure in ("Translation failed", "Styling failed", "Text recognition failed"):
+        assert any(failure in line and "length" in line for line in log)
+
+
 def test_typed_keys_are_not_logged(log):
     """The hotkey service sees every key pressed in Windows, passwords included."""
     service = HotkeyService()

@@ -8,6 +8,8 @@ import base64
 import pytest
 from types import SimpleNamespace
 
+from google.genai import types
+
 from whisperbridge.providers.google_chat_adapter import GoogleChatClientAdapter
 
 
@@ -18,12 +20,16 @@ def fake_google_client():
     return adapter
 
 
+def generate_content_response(finish_reason):
+    """A response of generate_content, as the SDK makes it."""
+    content = types.Content(role="model", parts=[types.Part(text="Test response text")])
+    return types.GenerateContentResponse(candidates=[types.Candidate(content=content, finish_reason=finish_reason)])
+
+
 @pytest.fixture
-def mock_generate_content_response(mocker):
-    """Create a mock response from generate_content."""
-    mock_response = mocker.Mock()
-    mock_response.text = "Test response text"
-    return mock_response
+def mock_generate_content_response():
+    """A complete response from generate_content."""
+    return generate_content_response("STOP")
 
 
 class TestTextOnlyRequests:
@@ -70,6 +76,31 @@ class TestTextOnlyRequests:
         assert config is not None
         assert config.thinking_config is not None
         assert config.thinking_config.thinking_level == fake_google_client._types.ThinkingLevel.LOW
+
+
+    @pytest.mark.parametrize("reason, expected", [("STOP", "stop"), ("MAX_TOKENS", "length"), ("SAFETY", "SAFETY")])
+    def test_finish_reason_is_said_the_way_openai_says_it(self, mocker, fake_google_client, reason, expected):
+        mocker.patch.object(
+            fake_google_client._client.models, 'generate_content', return_value=generate_content_response(reason)
+        )
+
+        response = fake_google_client.chat.completions.create(
+            model="gemini-2.0-flash", messages=[{"role": "user", "content": "Test"}]
+        )
+
+        assert response.choices[0].message.content == "Test response text"
+        assert response.choices[0].finish_reason == expected
+
+    def test_response_without_candidates_is_an_empty_text(self, mocker, fake_google_client):
+        mocker.patch.object(
+            fake_google_client._client.models, 'generate_content', return_value=types.GenerateContentResponse()
+        )
+
+        response = fake_google_client.chat.completions.create(
+            model="gemini-2.0-flash", messages=[{"role": "user", "content": "Test"}]
+        )
+
+        assert (response.choices[0].message.content, response.choices[0].finish_reason) == ("", None)
 
 
 class TestMultimodalRequests:
