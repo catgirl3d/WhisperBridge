@@ -305,10 +305,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self.view.set_language_selection(settings.ui_source_language, settings.ui_target_language)
 
     def _perform_language_swap(self):
-        """Swap the languages. "Auto" cannot be a target, so then only the source changes."""
-        source = self.view.source_combo.currentData()
-        target = self.view.target_combo.currentData()
-        self.view.set_language_selection(source=target, target=target if source == "auto" else source)
+        source, target = self.view.source_combo.currentData(), self.view.target_combo.currentData()
+        self.view.set_language_selection(source=target, target=source)
         self._save_languages()
 
     # --- Requests -----------------------------------------------------------------

@@ -77,11 +77,15 @@ def test_translator_text_controls_override_dark_palette_text_color(qapp, qtbot):
 
 
 def test_language_selection_blocks_signals_and_falls_back(view):
-    source_spy = QSignalSpy(view.source_combo.currentIndexChanged)
+    changes = [QSignalSpy(combo.currentIndexChanged) for combo in (view.source_combo, view.target_combo)]
+
+    for shown in (("en", "ru"), ("ru", "en")):
+        view.set_language_selection(*shown)
+        assert (view.source_combo.currentData(), view.target_combo.currentData()) == shown
     view.set_language_selection("unknown", "ru")
-    assert view.source_combo.currentData() == "en"
-    assert view.target_combo.currentData() == "ru"
-    assert source_spy.size() == 0
+    assert (view.source_combo.currentData(), view.target_combo.currentData()) == ("en", "ru")
+
+    assert [spy.size() for spy in changes] == [0, 0]
 
 
 def test_style_refresh_preserves_selection_and_improve_fallback(view):
@@ -163,6 +167,17 @@ def test_language_swap_is_saved_and_shown_in_every_overlay(overlay, qtbot):
     settings = config_service.get_settings()
     assert (settings.ui_source_language, settings.ui_target_language) == ("ru", "en")
     assert _languages(overlay) == _languages(other) == ("ru", "en")
+
+
+def test_languages_cannot_be_swapped_while_the_source_is_auto(overlay):
+    config_service.update_settings({"ui_source_language": "auto", "ui_target_language": "ru"})
+    assert not overlay.view.swap_btn.isEnabled()
+
+    overlay.view.source_combo.setCurrentIndex(overlay.view.source_combo.findData("en"))
+    assert overlay.view.swap_btn.isEnabled()
+
+    overlay.view.source_combo.setCurrentIndex(overlay.view.source_combo.findData("auto"))
+    assert not overlay.view.swap_btn.isEnabled()
 
 
 def test_language_choice_returns_to_the_saved_one_when_saving_fails(overlay, mocker):

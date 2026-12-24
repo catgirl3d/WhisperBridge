@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -375,23 +375,16 @@ class TranslatorView(QWidget):
             self.target_combo.addItem(icon, language.name, userData=language.code)
         self.set_language_selection(source, target)
 
-    def set_language_selection(self, source=None, target=None):
-        for combo, value, fallback in ((self.source_combo, source, "en"), (self.target_combo, target, "en")):
-            if value is None:
-                value = combo.currentData()
-            combo.blockSignals(True)
-            try:
-                for index in range(combo.count()):
-                    if combo.itemData(index) == value:
-                        combo.setCurrentIndex(index)
-                        break
-                if combo.currentData() != value:
-                    for index in range(combo.count()):
-                        if combo.itemData(index) == fallback:
-                            combo.setCurrentIndex(index)
-                            break
-            finally:
-                combo.blockSignals(False)
+    def set_language_selection(self, source, target):
+        """Show the languages without reporting a change. An unknown one becomes English."""
+        for combo, language in ((self.source_combo, source), (self.target_combo, target)):
+            index = combo.findData(language)
+            with QSignalBlocker(combo):
+                combo.setCurrentIndex(index if index >= 0 else combo.findData("en"))
+
+        can_swap = self.source_combo.currentData() != "auto"
+        self.swap_btn.setEnabled(can_swap)
+        self.swap_btn.setToolTip("Swap languages" if can_swap else "Choose the source language to swap")
 
     def refresh_styles(self, styles=None):
         current = self.style_combo.currentText()
