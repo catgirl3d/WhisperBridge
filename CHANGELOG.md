@@ -9,6 +9,7 @@ What users notice, newest version first. The section of a version becomes the de
 - The button that swaps languages is off while the source is "Auto". It used to set the same language twice.
 - Pressing the OCR hotkey again while you select an area no longer starts over with a darkened picture.
 - The view settings of the translator apply at once to all its open windows.
+- The languages no longer move aside when you switch the compact view on.
 
 ## v1.2.8 — 2026-12-24
 

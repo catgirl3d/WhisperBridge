@@ -273,6 +273,19 @@ def test_auto_swap_checkbox_is_saved_and_reveals_the_languages(overlay):
     assert overlay.view.source_combo.isVisible()
 
 
+def test_languages_stay_in_place_when_the_view_is_switched(overlay):
+    config_service.update_settings({"auto_swap_en_ru": False, "compact_view": False})
+    overlay.show_overlay()
+    view = overlay.view
+    before = view.width() - view.target_combo.geometry().right()
+
+    config_service.update_settings({"compact_view": True})
+    view.layout().activate()
+
+    assert view.original_label.isHidden()
+    assert view.width() - view.target_combo.geometry().right() == before
+
+
 def test_language_of_the_typed_text_is_shown(overlay):
     overlay.view.original_text.setPlainText("Привет, как твои дела сегодня?")
     assert overlay.view.detected_lang_label.text() == "Language: Russian"

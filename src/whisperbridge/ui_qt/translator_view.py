@@ -310,8 +310,8 @@ class TranslatorView(QWidget):
         self.language_row.addWidget(self.source_combo)
         self.language_row.addWidget(self.swap_btn)
         self.language_row.addWidget(self.target_combo)
-        self.language_spacer = QSpacerItem(0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
-        self.language_row.addItem(self.language_spacer)
+        # Keeps the gap above the text when the whole row is hidden
+        self.language_row.addItem(QSpacerItem(0, 10, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum))
 
         self.original_text = self._create_text_edit("Recognized text will appear here...")
         self.translated_text = self._create_text_edit("Translation will appear here...")
@@ -402,7 +402,6 @@ class TranslatorView(QWidget):
         self.set_font_size(font_size)
         for element in self.hideable_elements:
             element.setVisible(not compact)
-        self.language_spacer.changeSize(34 if compact else 0, 10, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
         self.original_panel.configure(compact, autohide)
         self.translated_panel.configure(compact, autohide)
 
@@ -419,8 +418,6 @@ class TranslatorView(QWidget):
     def set_language_controls_visible(self, visible):
         for widget in (self.source_combo, self.target_combo, self.swap_btn):
             widget.setVisible(visible)
-        self.language_spacer.changeSize(0 if visible else 34, 10, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
-        self.layout().invalidate()
 
     def set_mode_visibility(self, mode, compact):
         is_style = (mode or "").strip().lower() == "style"
