@@ -107,11 +107,7 @@ class QtApp(QObject, SettingsObserver):
         """Centralized creates, configures, and starts a QThread for the worker."""
         started_worker, thread = start_qt_worker(worker, on_finished)
         self._worker_threads.append((thread, started_worker))
-        thread.finished.connect(
-            lambda: self._worker_threads.remove((thread, started_worker))
-            if (thread, started_worker) in self._worker_threads
-            else None
-        )
+        thread.finished.connect(lambda: self._worker_threads.remove((thread, started_worker)))
         logger.info(f"Started worker {started_worker.__class__.__name__} in a new thread.")
         return thread, started_worker
 
