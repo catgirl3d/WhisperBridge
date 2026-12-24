@@ -4,7 +4,7 @@ What users notice, newest version first. The section of a version becomes the de
 
 ## v1.2.9 (unreleased)
 
-- Google: added a reasoning effort setting for Gemini 3 and newer. `low` is still the default, `minimal` is the fastest, and `medium` and `high` think longer about difficult texts.
+- Google: added a reasoning effort setting for Gemini 3 and newer. `low` is still the default, and `medium` and `high` think longer about difficult texts.
 
 ## v1.2.8 — 2026-12-24
 
