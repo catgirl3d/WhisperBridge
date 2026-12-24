@@ -99,7 +99,8 @@ class SelectionOverlayQt(QWidget):
             return
         selection = QRect(self._start, event.position().toPoint()).normalized()
         if selection.width() > 1 and selection.height() > 1:
-            selected = self._picture.copy(selection)
+            scale = self._picture.devicePixelRatio()
+            selected = self._picture.copy(QRect(selection.topLeft() * scale, selection.size() * scale))
             self.close()
             self.selectionCompleted.emit(selected)
         else:  # a click

@@ -17,18 +17,22 @@ def color_of(x, y):
     return QColor(x % 256, y % 256, x // 256 + 2 * (y // 256))
 
 
+def picture_of(width, height):
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    for x in range(width):
+        for y in range(height):
+            image.setPixelColor(x, y, color_of(x, y))
+    return QPixmap.fromImage(image)
+
+
 @pytest.fixture
 def overlay(qtbot):
-    image = QImage(DESKTOP.size(), QImage.Format.Format_RGB32)
-    for x in range(DESKTOP.width()):
-        for y in range(DESKTOP.height()):
-            image.setPixelColor(x, y, color_of(x, y))
     window = SelectionOverlayQt()
     qtbot.addWidget(window)
     window.events = []
     window.selectionCompleted.connect(window.events.append)
     window.selectionCanceled.connect(lambda: window.events.append("canceled"))
-    window.start(QPixmap.fromImage(image), DESKTOP)
+    window.start(picture_of(DESKTOP.width(), DESKTOP.height()), DESKTOP)
     return window
 
 
@@ -70,6 +74,21 @@ def test_dragged_part_of_the_picture_is_emitted(overlay, qtbot):
     assert image.pixelColor(48, 68) == color_of(59, 89)
     assert not overlay.isVisible()
     assert overlay._picture.isNull()
+
+
+def test_part_of_a_scaled_picture_has_all_its_pixels(overlay, qtbot):
+    picture = picture_of(300, 180)
+    picture.setDevicePixelRatio(1.5)
+    overlay.start(picture, QRect(-100, 40, 200, 120))
+
+    press(qtbot, overlay, QPoint(20, 10))
+    qtbot.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(99, 49))
+
+    (selected,) = overlay.events
+    assert (selected.width(), selected.height()) == (120, 60)
+    image = selected.toImage()
+    assert image.pixelColor(0, 0) == color_of(30, 15)
+    assert image.pixelColor(119, 59) == color_of(149, 74)
 
 
 @pytest.mark.parametrize("cancel", ["escape", "right button", "click"])

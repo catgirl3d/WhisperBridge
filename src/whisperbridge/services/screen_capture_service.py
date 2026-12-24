@@ -12,16 +12,23 @@ from PySide6.QtGui import QGuiApplication, QImage, QPainter, QPixmap
 
 
 def take_screenshot(area: QRect) -> Optional[QPixmap]:
-    """A picture of the area, put together from all monitors it covers. None if none of them could be captured."""
-    picture = QPixmap(area.size())
+    """A picture of the area, put together from all monitors it covers. None if none of them could be captured.
+
+    It has the scale of the largest one of them, or small text on a scaled monitor would become unreadable.
+    """
+    screens = [screen for screen in QGuiApplication.screens() if screen.geometry().intersects(area)]
+    scale = max((screen.devicePixelRatio() for screen in screens), default=1)
+    picture = QPixmap(area.size() * scale)
+    picture.setDevicePixelRatio(scale)
     picture.fill(Qt.GlobalColor.black)  # there may be gaps between monitors of different sizes
     captured = False
     painter = QPainter(picture)
-    for screen in QGuiApplication.screens():
+    for screen in screens:
         part = screen.geometry().intersected(area)
         on_screen = part.translated(-screen.geometry().topLeft())
         pixmap = screen.grabWindow(0, on_screen.x(), on_screen.y(), part.width(), part.height())
-        if not part.isEmpty() and not pixmap.isNull():
+        if not pixmap.isNull():
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, screen.devicePixelRatio() != scale)
             painter.drawPixmap(part.translated(-area.topLeft()), pixmap)
             captured = True
     painter.end()
