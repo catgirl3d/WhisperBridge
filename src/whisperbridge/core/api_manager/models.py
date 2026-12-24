@@ -147,12 +147,6 @@ class ModelManager:
 
         return sorted(model_ids, key=_rank_google)
 
-    def _filter_models_for_selection(self, provider: APIProvider, model_ids: List[str]) -> List[str]:
-        filtered = self.apply_filters(provider, model_ids)
-        if provider == APIProvider.OPENAI:
-            return filter_openai_model_selection(filtered)
-        return filtered
-
     def apply_filters(self, provider: APIProvider, model_ids: List[str]) -> List[str]:
         """
         Apply global exclusion filters and provider-specific ordering.
@@ -202,37 +196,14 @@ class ModelManager:
             cached_models = self.get_cached_models(provider.value)
             if cached_models:
                 logger.debug(f"Using cached models for {provider.value}")
-                # Apply global filters to cached data to ensure any newly added exclusions take effect
-                filtered_models = self._filter_models_for_selection(provider, cached_models)
-                if filtered_models:
-                    return filtered_models
-                logger.info(
-                    f"Cached models for {provider.value} became invalid after filtering; forcing fresh fetch."
-                )
-            else:
-                logger.debug(f"No fresh cached models for {provider.value}, forcing fresh fetch.")
+                return cached_models
 
+        all_models = [model.id for model in client.models.list().data]
         if provider == APIProvider.OPENAI:
-            models_response = client.models.list()
-            models = self._filter_models_for_selection(
-                provider,
-                [model.id for model in models_response.data],
-            )
-            logger.debug(f"Filtered OpenAI chat completion models: {models}")
-
+            models = filter_openai_model_selection(self.apply_filters(provider, all_models))
         else:
-            models_response = client.models.list()
-            all_models = [m.id for m in models_response.data]
-            logger.debug(f"All available GOOGLE models from API: {all_models}")
-
-            # First, narrow down to Gemini prefix patterns
-            gemini_models = [
-                m.id for m in models_response.data
-                if m.id.lower().startswith("gemini-")
-            ]
-            # Then apply global exclusion filters (which now also handles ranking)
-            models = self.apply_filters(provider, gemini_models)
-            logger.debug(f"Filtered Gemini chat models: {models}")
+            models = self.apply_filters(provider, [m for m in all_models if m.lower().startswith("gemini-")])
+        logger.debug(f"{provider.label} models to choose from, {len(models)} of {len(all_models)}: {models}")
 
         self.cache_models_if_client_matches(provider.value, models, client)
         return models

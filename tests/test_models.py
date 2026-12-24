@@ -51,35 +51,27 @@ class TestGetAvailableModels:
     """Tests for get_available_models method."""
 
     def test_get_available_models_from_cache(self, model_manager, mock_provider_registry, mocker):
-        """Cached OpenAI models are re-filtered by exclusions and policy."""
-        models = ["gpt-5.3", "whisper-1", "omni-moderation-latest", "gpt-5.4-mini"]
-        model_manager._models_cache["openai"] = models
-        client = mocker.Mock()
-        mock_provider_registry.get_client.return_value = client
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=["whisper"],
-        )
-
-        result_models = model_manager.get_available_models(APIProvider.OPENAI)
-
-        assert result_models == ["gpt-5.4-mini"]
-        client.models.list.assert_not_called()
-
-    def test_get_available_models_refreshes_fully_filtered_cache(
-        self, model_manager, mock_provider_registry, mocker
-    ):
-        """A cache invalidated by current filters must fall through to the API."""
-        model_manager._models_cache["openai"] = ["gpt-5.3"]
+        """A list that is already here is not requested again."""
         mock_client = mocker.Mock()
         mock_client.models.list.return_value.data = [mocker.Mock(id="gpt-5.4-mini")]
         mock_provider_registry.get_client.return_value = mock_client
 
-        result_models = model_manager.get_available_models(APIProvider.OPENAI)
+        first = model_manager.get_available_models(APIProvider.OPENAI)
+        second = model_manager.get_available_models(APIProvider.OPENAI)
 
-        assert result_models == ["gpt-5.4-mini"]
+        assert first == second == ["gpt-5.4-mini"]
         mock_client.models.list.assert_called_once_with()
-        assert model_manager.get_cached_models("openai") == ["gpt-5.4-mini"]
+
+    def test_empty_list_is_requested_again(self, model_manager, mock_provider_registry, mocker):
+        mock_client = mocker.Mock()
+        mock_client.models.list.side_effect = [
+            mocker.Mock(data=[]),
+            mocker.Mock(data=[mocker.Mock(id="gpt-5.4-mini")]),
+        ]
+        mock_provider_registry.get_client.return_value = mock_client
+
+        assert model_manager.get_available_models(APIProvider.OPENAI) == []
+        assert model_manager.get_available_models(APIProvider.OPENAI) == ["gpt-5.4-mini"]
 
     def test_get_available_models_from_api(self, model_manager, mock_provider_registry, mocker):
         """OpenAI API results retain only current models and cache those results."""
@@ -121,6 +113,21 @@ class TestGetAvailableModels:
 
         assert result_models == ["chatgpt-5.6", "gpt-5.4-mini"]
         assert model_manager.get_cached_models("openai") == ["chatgpt-5.6", "gpt-5.4-mini"]
+
+    def test_get_available_google_models(self, model_manager, mock_provider_registry, mocker):
+        """Only Gemini models are offered, without the excluded ones."""
+        mock_client = mocker.Mock()
+        mock_client.models.list.return_value.data = [
+            mocker.Mock(id="gemini-2.5-pro"),
+            mocker.Mock(id="gemma-3-27b-it"),
+            mocker.Mock(id="gemini-embedding-001"),
+            mocker.Mock(id="gemini-2.5-flash"),
+        ]
+        mock_provider_registry.get_client.return_value = mock_client
+
+        result_models = model_manager.get_available_models(APIProvider.GOOGLE)
+
+        assert result_models == ["gemini-2.5-flash", "gemini-2.5-pro"]
 
     def test_get_available_models_with_temp_key(self, model_manager, mock_provider_registry, mocker):
         """Temporary OpenAI fetch applies the current-model policy."""
