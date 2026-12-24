@@ -155,6 +155,11 @@ QPushButton[mode="compact"].small {
     margin: 0px;
 }
 
+/* Swapping languages is off while the source is "Auto" */
+QPushButton#swapButton:disabled {
+    background-color: transparent;
+}
+
 /* Generic disabled cursor enforcement for all buttons */
 QPushButton:disabled {
     /* cursor: not-allowed; - Removed due to Qt warning */

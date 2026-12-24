@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -58,7 +58,7 @@ DEFAULT_DISABLED_TOOLTIP = "API key is not configured. Open Settings to add a ke
 LANGUAGE_WIDGET_CONFIG = {
     "source_combo": {"size": (125, 28), "icon_size": (28, 28), "object_name": "sourceLanguageCombo"},
     "target_combo": {"size": (125, 28), "icon_size": (28, 28), "object_name": "targetLanguageCombo"},
-    "swap_button": {"size": (35, 28), "icon_size": (20, 24)},
+    "swap_button": {"size": (35, 28), "icon_size": (20, 24), "object_name": "swapButton"},
 }
 FOOTER_WIDGET_CONFIG = {
     "status_label": {"object_name": "statusLabel"},
@@ -101,6 +101,20 @@ LABEL_CONFIG = {
 
 def _make_icon(spec):
     return make_icon_from_spec(spec, _ASSETS_BASE)
+
+
+def _pale_when_disabled(icon: QIcon) -> QIcon:
+    """Qt makes the picture of a disabled button itself, but it is hardly paler than the usual one."""
+    picture = icon.pixmap(80, 80)
+    pale = QPixmap(picture.size())
+    pale.setDevicePixelRatio(picture.devicePixelRatio())
+    pale.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pale)
+    painter.setOpacity(0.25)
+    painter.drawPixmap(0, 0, picture)
+    painter.end()
+    icon.addPixmap(pale, QIcon.Mode.Disabled)
+    return icon
 
 
 def _refresh_widget_style(widget):
@@ -306,7 +320,7 @@ class TranslatorView(QWidget):
             combo.setMaxVisibleItems(12)
             _apply_custom_dropdown_style(combo)
         self.swap_btn, _ = self._create_widget("language", "swap_button", QPushButton)
-        self.swap_btn.setIcon(_make_icon(ICONS_CONFIG["swap"]))
+        self.swap_btn.setIcon(_pale_when_disabled(_make_icon(ICONS_CONFIG["swap"])))
         self.language_row.addWidget(self.source_combo)
         self.language_row.addWidget(self.swap_btn)
         self.language_row.addWidget(self.target_combo)
