@@ -12,9 +12,9 @@ from typing import Dict, List, Optional
 from loguru import logger
 
 from ..config import (
+    GOOGLE_MODEL_EXCLUDE_DEFAULT,
+    OPENAI_MODEL_EXCLUDE_DEFAULT,
     filter_openai_model_selection,
-    get_google_model_excludes,
-    get_openai_model_excludes,
     model_version,
 )
 from ..provider_catalog import APIProvider
@@ -76,10 +76,6 @@ class ModelManager:
             if self._providers.get_client(provider) is client:
                 self._models_cache[provider] = models
 
-    def _is_excluded(self, model_id: str, exclude_terms: List[str]) -> bool:
-        lowered = model_id.lower()
-        return any(term in lowered for term in exclude_terms)
-
     @staticmethod
     def _newest_first(model_ids: List[str], preferred: tuple[str, ...]) -> List[str]:
         """The newest version first, names without a version last. Within a version: by the preferred words, then by name."""
@@ -93,15 +89,16 @@ class ModelManager:
     def apply_filters(self, provider: APIProvider, model_ids: List[str]) -> List[str]:
         """The models that can be chosen in the settings, the newest ones first."""
         if provider == APIProvider.OPENAI:
-            exclude_terms = get_openai_model_excludes()
+            excluded_words = OPENAI_MODEL_EXCLUDE_DEFAULT
             candidates = filter_openai_model_selection(model_ids)
             preferred = ("nano", "mini")
         else:
-            exclude_terms = get_google_model_excludes()
-            candidates = [m for m in model_ids if m.lower().startswith("gemini-")]
+            excluded_words = GOOGLE_MODEL_EXCLUDE_DEFAULT
+            candidates = [m for m in model_ids if m.startswith("gemini-")]
             preferred = ("flash", "pro")
 
-        return self._newest_first([m for m in candidates if not self._is_excluded(m, exclude_terms)], preferred)
+        models = [m for m in candidates if not any(word in m for word in excluded_words)]
+        return self._newest_first(models, preferred)
 
     def get_available_models(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> List[str]:
         """

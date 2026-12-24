@@ -347,16 +347,6 @@ class Settings(BaseSettings):
         return v.upper()
 
 
-def get_google_model_excludes() -> List[str]:
-    """Return the list of substrings that should hide Google models (global defaults only)."""
-    return [term.lower() for term in GOOGLE_MODEL_EXCLUDE_DEFAULT]
-
-
-def get_openai_model_excludes() -> List[str]:
-    """Return the list of substrings that should hide OpenAI models (global defaults only)."""
-    return [term.lower() for term in OPENAI_MODEL_EXCLUDE_DEFAULT]
-
-
 def is_llm_provider(provider: str) -> bool:
     """Return True if provider is LLM-based (supports system prompts, stylist, model selection)."""
     return (provider or "").strip().lower() in ("openai", "google")

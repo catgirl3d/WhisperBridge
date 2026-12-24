@@ -75,10 +75,6 @@ class TestGetAvailableModels:
 
     def test_get_available_models_from_api(self, model_manager, mock_provider_registry, mocker):
         """OpenAI API results retain only current models and cache those results."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=[],
-        )
         mock_client = mocker.Mock()
         mock_models_response = mocker.Mock()
         mock_models_response.data = [
@@ -155,10 +151,6 @@ class TestGetAvailableModels:
         """Temporary OpenAI fetch uses exclusion, policy, and ranking rules, but not the list of the saved key."""
         model_manager._models_cache["openai"] = ["gpt-5.4-mini"]
         mock_client = mocker.Mock()
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=["whisper", "audio"],
-        )
         mock_models_response = mocker.Mock()
         mock_models_response.data = [
             mocker.Mock(id="gpt-5.4-audio-preview"),
@@ -212,18 +204,6 @@ class TestGetAvailableModels:
 
 class TestApplyFilters:
     """Tests for provider exclusion and ordering behavior."""
-
-    def test_apply_filters_openai(self, model_manager, mocker):
-        """OpenAI exclusions remove non-chat variants before selection."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=["audio", "preview"],
-        )
-        models = ["gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.4-audio-preview", "omni-moderation-latest"]
-
-        result = model_manager.apply_filters(APIProvider.OPENAI, models)
-
-        assert result == ["gpt-5.6-luna", "gpt-5.4-mini"]
 
     def test_only_current_gpt_models_are_offered(self, model_manager):
         """With the real exclusions: no other kinds, old versions, snapshots, or models without Chat Completions."""
