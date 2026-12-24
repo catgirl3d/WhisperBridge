@@ -37,16 +37,7 @@ class TestModelMemoryCache:
     def test_missing_provider_returns_none(self, model_manager):
         assert model_manager.get_cached_models("google") is None
 
-    def test_clear_specific_provider_only(self, model_manager):
-        model_manager._models_cache["openai"] = ["gpt-5.4-mini"]
-        model_manager._models_cache["google"] = ["gemini-2.0-flash"]
-
-        model_manager.clear_cached_models("openai")
-
-        assert model_manager.get_cached_models("openai") is None
-        assert model_manager.get_cached_models("google") == ["gemini-2.0-flash"]
-
-    def test_clear_all_providers(self, model_manager):
+    def test_clear_cached_models(self, model_manager):
         model_manager._models_cache["openai"] = ["gpt-5.4-mini"]
         model_manager._models_cache["google"] = ["gemini-2.0-flash"]
 

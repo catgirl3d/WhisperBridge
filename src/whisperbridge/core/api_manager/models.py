@@ -53,18 +53,10 @@ class ModelManager:
         with self._cache_lock:
             return self._models_cache.get(provider)
 
-    def clear_cached_models(self, provider: Optional[str] = None) -> None:
-        """
-        Clear cached model lists.
-
-        Args:
-            provider: Provider identifier to clear, or None to clear all.
-        """
+    def clear_cached_models(self) -> None:
+        """Forget the model lists: they belong to the keys that were in use."""
         with self._cache_lock:
-            if provider is None:
-                self._models_cache.clear()
-            else:
-                self._models_cache.pop(provider, None)
+            self._models_cache.clear()
 
     def cache_models_if_client_matches(self, provider: str, models: List[str], client) -> None:
         """
