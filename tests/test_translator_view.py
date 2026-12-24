@@ -321,8 +321,27 @@ def test_status_of_a_shown_result_with_a_key(overlay):
     overlay.show_overlay("hello", "привет")
     assert overlay.view.status_label.text() == "Completed"
 
+
+@pytest.mark.parametrize("hide", ["dismiss", "collapse_to_minibar"])
+def test_reopened_window_is_as_it_was_left(overlay, hide):
+    config_service.update_settings({"api_provider": "openai", "openai_api_key": "sk-" + "a" * 48})
+    overlay.show_overlay("hello", "привет")
+    overlay.view.original_text.insertPlainText(" again")
+    getattr(overlay, hide)()
+
     overlay.show_overlay()
-    assert overlay.view.status_label.text() == ""
+
+    texts = overlay.view.original_text.toPlainText(), overlay.view.translated_text.toPlainText()
+    assert (*texts, overlay.view.status_label.text()) == ("hello again", "привет", "Completed")
+
+
+def test_failed_recognition_replaces_the_previous_result(overlay):
+    config_service.update_settings({"api_provider": "openai", "openai_api_key": "sk-" + "a" * 48})
+    overlay.show_overlay("hello", "привет")
+
+    overlay.show_overlay("", "", APIError(APIErrorType.TIMEOUT, "details"))
+
+    assert (overlay.view.original_text.toPlainText(), overlay.view.translated_text.toPlainText()) == ("", "")
 
 
 def _mouse(window, kind, position, button=Qt.MouseButton.LeftButton):

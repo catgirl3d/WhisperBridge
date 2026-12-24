@@ -5,6 +5,7 @@ What users notice, newest version first. The section of a version becomes the de
 ## v1.2.9 (unreleased)
 
 - Google: added a reasoning effort setting for Gemini 3 and newer. `low` is still the default, and `medium` and `high` think longer about difficult texts.
+- The translator window keeps its text and translation when you close it and open it again.
 
 ## v1.2.8 — 2026-12-24
 

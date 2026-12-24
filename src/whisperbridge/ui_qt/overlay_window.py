@@ -212,9 +212,9 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         return super().eventFilter(obj, event)
 
     def show_overlay(self, original_text: str = "", translated_text: str = "", error: Optional[APIError] = None):
-        """Show the overlay with specified content."""
-        # Merely reopening the window (no text, no error) leaves the running request alone
-        if (original_text or error) and self._translation_start_time is not None:
+        """Show a result. Without a text and an error the window opens as it was left."""
+        has_result = bool(original_text or error)
+        if has_result and self._translation_start_time is not None:
             self._cancel_active_request()  # its answer belongs to the text that is replaced now
         for box in self.findChildren(QMessageBox):  # the error of the previous result
             box.close()
@@ -223,14 +223,15 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self._update_layout()
         self._update_language_controls_visibility()
 
-        self.view.original_text.setPlainText(original_text)
-        self.view.translated_text.setPlainText(translated_text)
-        self.view.original_text.moveCursor(QTextCursor.MoveOperation.End)
+        if has_result:
+            self.view.original_text.setPlainText(original_text)
+            self.view.translated_text.setPlainText(translated_text)
+            self.view.original_text.moveCursor(QTextCursor.MoveOperation.End)
 
-        if original_text and not translated_text.strip():
-            self.view.set_status(EMPTY_RESPONSE_STATUS, "error")
-        else:
-            self.view.set_status("Completed" if original_text else "", "default")
+            if original_text and not translated_text.strip():
+                self.view.set_status(EMPTY_RESPONSE_STATUS, "error")
+            else:
+                self.view.set_status("Completed" if original_text else "", "default")
         # A missing API key matters more than the result
         self._update_api_state_and_ui()
 
