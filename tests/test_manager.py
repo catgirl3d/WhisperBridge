@@ -180,19 +180,6 @@ class TestMakeRequestSync:
         # Assert
         assert result is not None
 
-    def test_make_request_sync_rejects_temperature_before_client_call(self, initialized_openai_manager):
-        client = initialized_openai_manager._providers.get_client(APIProvider.OPENAI)
-
-        with pytest.raises(TypeError, match="temperature is not a supported"):
-            initialized_openai_manager.make_request_sync(
-                APIProvider.OPENAI,
-                model="gpt-5.4-mini",
-                messages=[{"role": "user", "content": "Hello"}],
-                temperature=0.5,
-            )
-
-        client.chat.completions.create.assert_not_called()
-
     def test_make_request_sync_retry_on_rate_limit(self, api_manager, mock_config_service, mocker):
         """Test retry logic on rate limit error."""
         # Arrange

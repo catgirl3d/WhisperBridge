@@ -151,9 +151,6 @@ class APIManager:
             ValueError: If provider is not configured.
             Exception: The provider's error, after the retries for the temporary ones.
         """
-        if "temperature" in kwargs:
-            raise TypeError("temperature is not a supported API request parameter")
-
         client = self._providers.get_client(provider)
         if not client:
             raise ValueError(f"Provider {provider.value} not configured. Please set up your API key in settings.")
