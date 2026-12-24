@@ -15,7 +15,7 @@ from ..config import (
     filter_openai_model_selection,
     get_google_model_excludes,
     get_openai_model_excludes,
-    openai_model_version,
+    model_version,
 )
 from ..provider_catalog import APIProvider
 from .providers import create_client
@@ -80,44 +80,28 @@ class ModelManager:
         lowered = model_id.lower()
         return any(term in lowered for term in exclude_terms)
 
-    def _sort_openai_models(self, model_ids: List[str]) -> List[str]:
-        """The newest version first. Within a version: nano, mini, then the others by name."""
+    @staticmethod
+    def _newest_first(model_ids: List[str], preferred: tuple[str, ...]) -> List[str]:
+        """The newest version first, names without a version last. Within a version: by the preferred words, then by name."""
         def rank(model_id: str) -> tuple:
-            major, minor = openai_model_version(model_id)
-            size = 0 if "nano" in model_id else 1 if "mini" in model_id else 2
-            return (-major, -minor, size, model_id)
+            major, minor = model_version(model_id) or (0, 0)
+            kind = next((i for i, word in enumerate(preferred) if word in model_id), len(preferred))
+            return (-major, -minor, kind, model_id)
 
         return sorted(model_ids, key=rank)
 
-    def _sort_google_models(self, model_ids: List[str]) -> List[str]:
-        def _rank_google(mid: str) -> tuple:
-            lm = mid.lower()
-            # Models with "-latest" should be at the end
-            is_latest = 1 if "-latest" in lm else 0
-
-            if "flash" in lm:
-                base_rank = 0
-            elif "pro" in lm:
-                base_rank = 1
-            else:
-                base_rank = 2
-
-            return (is_latest, base_rank, mid)
-
-        return sorted(model_ids, key=_rank_google)
-
     def apply_filters(self, provider: APIProvider, model_ids: List[str]) -> List[str]:
-        """The models that can be chosen in the settings, the preferred ones first."""
+        """The models that can be chosen in the settings, the newest ones first."""
         if provider == APIProvider.OPENAI:
             exclude_terms = get_openai_model_excludes()
-            return self._sort_openai_models(
-                [m for m in filter_openai_model_selection(model_ids) if not self._is_excluded(m, exclude_terms)]
-            )
+            candidates = filter_openai_model_selection(model_ids)
+            preferred = ("nano", "mini")
+        else:
+            exclude_terms = get_google_model_excludes()
+            candidates = [m for m in model_ids if m.lower().startswith("gemini-")]
+            preferred = ("flash", "pro")
 
-        exclude_terms = get_google_model_excludes()
-        return self._sort_google_models(
-            [m for m in model_ids if m.lower().startswith("gemini-") and not self._is_excluded(m, exclude_terms)]
-        )
+        return self._newest_first([m for m in candidates if not self._is_excluded(m, exclude_terms)], preferred)
 
     def get_available_models(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> List[str]:
         """

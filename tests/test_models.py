@@ -258,49 +258,15 @@ class TestApplyFilters:
 
         assert result == ["gemini-2.5-flash", "gemini-1.5-pro"]
 
-    def test_google_model_ranking(self, model_manager, mocker):
-        """Google models are ranked flash, pro, other, with latest last."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_google_model_excludes",
-            return_value=[],
-        )
-        models = [
-            "gemini-1.5-pro",
-            "gemini-1.5-flash-latest",
-            "gemini-2.0-flash",
-            "gemini-1.0-pro-latest",
+    def test_google_models_are_sorted_by_version(self, model_manager):
+        """The newest first, within a version flash, pro, then by name. Names without a version are last."""
+        expected = [
+            "gemini-10-pro", "gemini-4-carbon", "gemini-4-helium", "gemini-4-neon", "gemini-3.8-flash",
+            "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview",
+            "gemini-2.5-flash", "gemini-2.5-pro", "gemini-flash-latest", "gemini-pro-latest", "gemini-helium",
         ]
 
-        result = model_manager.apply_filters(APIProvider.GOOGLE, models)
-
-        assert result == [
-            "gemini-2.0-flash",
-            "gemini-1.5-pro",
-            "gemini-1.5-flash-latest",
-            "gemini-1.0-pro-latest",
-        ]
-
-    def test_google_model_ranking_with_other_model(self, model_manager, mocker):
-        """Google ranking places an unclassified model after flash and pro."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_google_model_excludes",
-            return_value=[],
-        )
-        models = [
-            "gemini-1.0",
-            "gemini-2.0-flash",
-            "gemini-1.5-pro",
-            "gemini-1.0-latest",
-        ]
-
-        result = model_manager.apply_filters(APIProvider.GOOGLE, models)
-
-        assert result == [
-            "gemini-2.0-flash",
-            "gemini-1.5-pro",
-            "gemini-1.0",
-            "gemini-1.0-latest",
-        ]
+        assert model_manager.apply_filters(APIProvider.GOOGLE, sorted(expected)) == expected
 
 
 class TestCredentialChangeGuard:

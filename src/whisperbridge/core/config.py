@@ -84,15 +84,15 @@ OPENAI_MODEL_POLICY = OpenAIModelPolicy(
 )
 
 
-def openai_model_version(model_id: str) -> Optional[tuple[int, int]]:
-    """(5, 4) for "gpt-5.4-mini", None for a name without a version."""
-    match = re.match(r"(?:gpt|chatgpt)-(\d+)(?:\.(\d+))?", model_id.lower())
+def model_version(model_id: str) -> Optional[tuple[int, int]]:
+    """(5, 4) for "gpt-5.4-mini", (4, 0) for "gemini-4-neon", None for a name without a version."""
+    match = re.match(r"(?:gpt|chatgpt|gemini)-(\d+)(?:\.(\d+))?", model_id.lower())
     return (int(match.group(1)), int(match.group(2) or 0)) if match else None
 
 
 def filter_openai_model_selection(model_ids: List[str]) -> List[str]:
     """Keep the current model families while allowing future GPT versions."""
-    return [m for m in model_ids if (openai_model_version(m) or (0, 0)) >= OPENAI_MODEL_POLICY.minimum_version]
+    return [m for m in model_ids if (model_version(m) or (0, 0)) >= OPENAI_MODEL_POLICY.minimum_version]
 
 
 GOOGLE_MODEL_EXCLUDE_DEFAULT: List[str] = [
