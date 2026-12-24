@@ -619,7 +619,7 @@ class TestApiTestWorker:
         mock_get_api = mocker.patch('whisperbridge.ui_qt.workers.get_api_manager')
         mock_api = Mock()
         mock_api.is_initialized.return_value = True
-        mock_api.get_available_models_sync.return_value = ([], 'api')
+        mock_api.get_available_models_sync.return_value = []
         mock_get_api.return_value = mock_api
         
         worker = ApiTestWorker("openai", "valid-key", "free")

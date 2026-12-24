@@ -531,9 +531,7 @@ class TestGetAvailableModelsSync:
         mock_openai_client.models.list.return_value = mock_models_response
 
         # Act
-        models, source = initialized_openai_manager.get_available_models_sync(APIProvider.OPENAI)
+        models = initialized_openai_manager.get_available_models_sync(APIProvider.OPENAI)
 
         # Assert
-        assert "gpt-5.7" in models
-        # Source can be CACHE if it was cached before or API
-        assert source in ("api", "cache")
+        assert models == ["gpt-5.7"]

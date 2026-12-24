@@ -259,7 +259,7 @@ class APIManager:
         return (response.choices[0].message.content or "") if response.choices else ""
 
     @requires_initialization
-    def get_available_models_sync(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> tuple[List[str], str]:
+    def get_available_models_sync(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> List[str]:
         """
         Get list of available models from API provider.
 
@@ -269,7 +269,7 @@ class APIManager:
                           instead of the configured client.
 
         Returns:
-            Tuple of (models_list, source).
+            The models to choose from.
         """
         return self._model_manager.get_available_models(provider, temp_api_key)
 

@@ -110,7 +110,7 @@ class ApiTestWorker(QObject):
                 api_manager = get_api_manager()
                 if not api_manager.is_initialized():
                     api_manager.initialize()
-                models, _ = api_manager.get_available_models_sync(
+                models = api_manager.get_available_models_sync(
                     provider=APIProvider(self.provider), temp_api_key=self.api_key
                 )
                 error = "" if models else "No models available for this API key"
@@ -126,7 +126,7 @@ class ApiTestWorker(QObject):
 class ModelListWorker(QObject):
     """Worker for fetching the available model list asynchronously."""
 
-    finished = Signal(list, str, int)  # models, source, request
+    finished = Signal(list, str, int)  # models, why there are none, request
 
     def __init__(self, provider: str, temp_api_key: Optional[str], request: int):
         super().__init__()
@@ -140,14 +140,15 @@ class ModelListWorker(QObject):
             api_manager = get_api_manager()
             if not api_manager.is_initialized():
                 api_manager.initialize()
-            models, source = api_manager.get_available_models_sync(
+            models = api_manager.get_available_models_sync(
                 provider=APIProvider(self.provider),
                 temp_api_key=self.temp_api_key,
             )
-            self.finished.emit(list(models), source, self.request)
+            problem = "" if models else "No models available"
         except Exception as e:
             logger.exception(f"Failed to fetch models from {self.provider}: {classify_error(e).message}")
-            self.finished.emit([], "error", self.request)
+            models, problem = [], "Failed to retrieve models list"
+        self.finished.emit(models, problem, self.request)
 
 
 class UpdateCheckWorker(QObject):

@@ -126,9 +126,8 @@ class TestAPIManagerIntegration:
 
         manager1 = APIManager(mock_config_service)
         manager1.initialize()
-        models, source = manager1.get_available_models_sync(APIProvider.OPENAI)
-        assert source == "api"
-        assert api_model in models
+        models = manager1.get_available_models_sync(APIProvider.OPENAI)
+        assert models == [api_model]
         manager1.shutdown()
         assert manager1._model_manager.get_cached_models("openai") is None
 

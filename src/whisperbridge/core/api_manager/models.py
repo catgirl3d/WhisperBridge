@@ -8,7 +8,7 @@ available models from API providers, backed by an in-memory cache.
 import re
 import threading
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from loguru import logger
 
@@ -19,7 +19,6 @@ from ..config import (
 )
 from ..provider_catalog import APIProvider
 from .providers import create_client
-from .types import ModelSource
 
 
 class ModelManager:
@@ -184,11 +183,7 @@ class ModelManager:
         exclude_terms = get_google_model_excludes()
         return self._sort_google_models([m for m in model_ids if not self._is_excluded(m, exclude_terms)])
 
-    def get_available_models(
-        self,
-        provider: APIProvider,
-        temp_api_key: Optional[str] = None,
-    ) -> Tuple[List[str], str]:
+    def get_available_models(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> List[str]:
         """
         Get list of available models from API provider.
 
@@ -198,48 +193,33 @@ class ModelManager:
                           instead of the configured client.
 
         Returns:
-            Tuple of (models_list, source).
+            The models to choose from.
 
         Raises:
+            RuntimeError: If there is no client for the saved key.
             The error of the provider's library if the request fails.
         """
-        # 0. If provider is not configured and no temp key is provided, report UNCONFIGURED (ignore cache)
-        if not temp_api_key:
-            is_configured = self._providers.is_provider_available(provider)
-            if not is_configured:
-                logger.debug(f"Provider {provider.value} not configured - ignoring cache and reporting UNCONFIGURED")
-                return [], ModelSource.UNCONFIGURED.value
+        if temp_api_key:
+            logger.debug(f"Creating temporary client for {provider.value} using provided key.")
+            client = create_client(provider, temp_api_key, timeout=10)
+        else:
+            client = self._providers.get_client(provider)
+            if client is None:
+                raise RuntimeError(f"There is no {provider.label} client")
 
-        # 1. Check cache first, but only if not using a temporary key
-        if not temp_api_key:
             cached_models = self.get_cached_models(provider.value)
             if cached_models:
                 logger.debug(f"Using cached models for {provider.value}")
                 # Apply global filters to cached data to ensure any newly added exclusions take effect
                 filtered_models = self._filter_models_for_selection(provider, cached_models)
                 if filtered_models:
-                    return filtered_models, ModelSource.CACHE.value
+                    return filtered_models
                 logger.info(
                     f"Cached models for {provider.value} became invalid after filtering; forcing fresh fetch."
                 )
             else:
                 logger.debug(f"No fresh cached models for {provider.value}, forcing fresh fetch.")
 
-        # 2. Determine which client to use (temporary or configured)
-        if temp_api_key:
-            logger.debug(f"Creating temporary client for {provider.value} using provided key.")
-            client = create_client(provider, temp_api_key, timeout=10)
-            source = ModelSource.API_TEMP_KEY
-        else:
-            client = self._providers.get_client(provider)
-            source = ModelSource.API
-
-        # 3. If no client could be determined, exit
-        if not client:
-            logger.debug(f"Provider {provider.value} not configured and no valid temp key provided.")
-            return [], ModelSource.UNCONFIGURED.value
-
-        # 4. Now, fetch models using the determined client
         if provider == APIProvider.OPENAI:
             models_response = client.models.list()
             models = self._filter_models_for_selection(
@@ -263,7 +243,7 @@ class ModelManager:
             logger.debug(f"Filtered Gemini chat models: {models}")
 
         self.cache_models_if_client_matches(provider.value, models, client)
-        return models, source.value
+        return models
 
 
 __all__ = [

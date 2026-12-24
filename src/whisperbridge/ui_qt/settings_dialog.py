@@ -531,11 +531,9 @@ class SettingsDialog(QDialog, SettingsObserver):
             # A bound method, so that the answer is delivered in the dialog's thread
             self.app.create_and_run_worker(worker, self._on_models_loaded)
 
-    def _on_models_loaded(self, models: list, source: str, request: int):
-        if request != self._model_list_request:
-            return
-        problems = {"unconfigured": "No API key configured", "error": "Failed to retrieve models list"}
-        self._show_model_list(models, "" if models else problems.get(source, "No models available"))
+    def _on_models_loaded(self, models: list, problem: str, request: int):
+        if request == self._model_list_request:
+            self._show_model_list(models, problem)
 
     def _show_model_list(self, models: list, status: str = ""):
         """Replace the models offered by the combos, keeping their text."""

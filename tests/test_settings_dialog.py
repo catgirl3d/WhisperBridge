@@ -36,9 +36,9 @@ class Workers(list):
     def of(self, worker_class):
         return [(worker, on_finished) for worker, on_finished in self if isinstance(worker, worker_class)]
 
-    def answer_models(self, models, source="api", number=-1):
+    def answer_models(self, models, problem="", number=-1):
         worker, on_finished = self.of(ModelListWorker)[number]
-        on_finished(models, source, worker.request)
+        on_finished(models, problem, worker.request)
 
 
 @pytest.fixture(autouse=True)
@@ -497,7 +497,7 @@ def test_failed_model_list_arriving_after_switching_to_deepl_is_ignored(open_dia
     dialog = open_dialog()
     choose(dialog.api_provider_combo, "deepl")
 
-    workers.answer_models([], "error")
+    workers.answer_models([], "Failed to retrieve models list")
 
     assert model_status(dialog) is None
 
@@ -545,21 +545,13 @@ def test_unusable_key_is_explained_and_requests_nothing(open_dialog, workers, qt
     assert len(workers.of(ModelListWorker)) == 1
 
 
-@pytest.mark.parametrize(
-    "source, expected",
-    [
-        ("unconfigured", "No API key configured"),
-        ("error", "Failed to retrieve models list"),
-        ("api", "No models available"),
-    ],
-)
-def test_empty_model_list_is_explained_until_a_list_arrives(open_dialog, workers, qtbot, source, expected):
+def test_empty_model_list_is_explained_until_a_list_arrives(open_dialog, workers, qtbot):
     store_keys("openai")
     dialog = open_dialog()
     assert model_status(dialog) == "Loading models..."
 
-    workers.answer_models([], source)
-    assert model_status(dialog) == expected
+    workers.answer_models([], "No models available")
+    assert model_status(dialog) == "No models available"
     qtbot.waitUntil(lambda: dialog.model_status_label.x() == dialog.model_combo.x())
 
     dialog.test_api_button.click()

@@ -15,11 +15,11 @@ class TestWorkers:
     """Test worker signal emissions."""
 
     def test_model_list_worker_success(self, qapp, mocker):
-        """ModelListWorker emits the models, source and request number."""
+        """ModelListWorker emits the models and the request number."""
         mock_get_api = mocker.patch("whisperbridge.ui_qt.workers.get_api_manager")
         mock_api = Mock()
         mock_api.is_initialized.return_value = True
-        mock_api.get_available_models_sync.return_value = (["gpt-5.4-mini"], "cache")
+        mock_api.get_available_models_sync.return_value = ["gpt-5.4-mini"]
         mock_get_api.return_value = mock_api
 
         worker = ModelListWorker("openai", "sk-typed", 3)
@@ -28,13 +28,13 @@ class TestWorkers:
 
         worker.run()
 
-        assert results == [[["gpt-5.4-mini"], "cache", 3]]
+        assert results == [[["gpt-5.4-mini"], "", 3]]
         mock_api.get_available_models_sync.assert_called_once_with(
             provider=APIProvider.OPENAI,
             temp_api_key="sk-typed",
         )
 
-    def test_model_list_worker_error_emits_error_source(self, qapp, mocker):
+    def test_model_list_worker_explains_a_failed_request(self, qapp, mocker):
         """ModelListWorker converts a failed fetch into an empty error result."""
         mock_get_api = mocker.patch("whisperbridge.ui_qt.workers.get_api_manager")
         mock_api = Mock()
@@ -48,14 +48,30 @@ class TestWorkers:
 
         worker.run()
 
-        assert results == [[[], "error", 4]]
+        assert results == [[[], "Failed to retrieve models list", 4]]
+
+    def test_model_list_worker_explains_an_empty_list(self, qapp, mocker):
+        """ModelListWorker says that there are no models."""
+        mock_get_api = mocker.patch("whisperbridge.ui_qt.workers.get_api_manager")
+        mock_api = Mock()
+        mock_api.is_initialized.return_value = True
+        mock_api.get_available_models_sync.return_value = []
+        mock_get_api.return_value = mock_api
+
+        worker = ModelListWorker("openai", None, 5)
+        results = []
+        worker.finished.connect(lambda *args: results.append(list(args)))
+
+        worker.run()
+
+        assert results == [[[], "No models available", 5]]
 
     def test_api_test_worker_success(self, qapp, mocker):
         """Test ApiTestWorker emits finished on success."""
         mock_get_api = mocker.patch('whisperbridge.ui_qt.workers.get_api_manager')
         mock_api = Mock()
         mock_api.is_initialized.return_value = True
-        mock_api.get_available_models_sync.return_value = (['gpt-5.4-mini'], 'mock')
+        mock_api.get_available_models_sync.return_value = ['gpt-5.4-mini']
         mock_get_api.return_value = mock_api
 
         worker = ApiTestWorker('openai', 'sk-test', 'free')
@@ -230,5 +246,5 @@ def test_api_test_leaves_the_words_of_the_provider_alone(qapp, provider):
 
 
 def test_model_list_logs_why_it_failed(qapp, no_internet, loguru_caplog):
-    assert result_of(ModelListWorker("openai", None, 4)) == ([], "error", 4)
+    assert result_of(ModelListWorker("openai", None, 4)) == ([], "Failed to retrieve models list", 4)
     assert f"Failed to fetch models from openai: {NO_INTERNET}" in loguru_caplog.text

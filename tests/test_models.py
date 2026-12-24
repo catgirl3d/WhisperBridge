@@ -15,15 +15,12 @@ import pytest
 
 from whisperbridge.core.api_manager.models import ModelManager
 from whisperbridge.core.provider_catalog import APIProvider
-from whisperbridge.core.api_manager.types import ModelSource
 
 
 @pytest.fixture
 def mock_provider_registry(mocker):
     """Create a mock ProviderRegistry for testing."""
     registry = mocker.Mock()
-    # Default behavior: provider is available
-    registry.is_provider_available = mocker.Mock(return_value=True)
     registry.get_client = mocker.Mock(return_value=None)
     return registry
 
@@ -65,32 +62,31 @@ class TestGetAvailableModels:
     def test_get_available_models_from_cache(self, model_manager, mock_provider_registry, mocker):
         """Cached OpenAI models are re-filtered by exclusions and policy."""
         models = ["gpt-5.3", "whisper-1", "omni-moderation-latest", "gpt-5.4-mini"]
-        mock_provider_registry.is_provider_available.return_value = True
         model_manager._models_cache["openai"] = models
+        client = mocker.Mock()
+        mock_provider_registry.get_client.return_value = client
         mocker.patch(
             "whisperbridge.core.api_manager.models.get_openai_model_excludes",
             return_value=["whisper"],
         )
 
-        result_models, source = model_manager.get_available_models(APIProvider.OPENAI)
+        result_models = model_manager.get_available_models(APIProvider.OPENAI)
 
         assert result_models == ["gpt-5.4-mini"]
-        assert source == ModelSource.CACHE.value
+        client.models.list.assert_not_called()
 
     def test_get_available_models_refreshes_fully_filtered_cache(
         self, model_manager, mock_provider_registry, mocker
     ):
         """A cache invalidated by current filters must fall through to the API."""
         model_manager._models_cache["openai"] = ["gpt-5.3"]
-        mock_provider_registry.is_provider_available.return_value = True
         mock_client = mocker.Mock()
         mock_client.models.list.return_value.data = [mocker.Mock(id="gpt-5.4-mini")]
         mock_provider_registry.get_client.return_value = mock_client
 
-        result_models, source = model_manager.get_available_models(APIProvider.OPENAI)
+        result_models = model_manager.get_available_models(APIProvider.OPENAI)
 
         assert result_models == ["gpt-5.4-mini"]
-        assert source == ModelSource.API.value
         mock_client.models.list.assert_called_once_with()
         assert model_manager.get_cached_models("openai") == ["gpt-5.4-mini"]
 
@@ -109,13 +105,11 @@ class TestGetAvailableModels:
             mocker.Mock(id="gpt-5.4-mini"),
         ]
         mock_client.models.list.return_value = mock_models_response
-        mock_provider_registry.is_provider_available.return_value = True
         mock_provider_registry.get_client.return_value = mock_client
 
-        result_models, source = model_manager.get_available_models(APIProvider.OPENAI)
+        result_models = model_manager.get_available_models(APIProvider.OPENAI)
 
         assert result_models == ["gpt-5.6-luna", "gpt-5.4-mini"]
-        assert source == ModelSource.API.value
         assert model_manager.get_cached_models("openai") == ["gpt-5.6-luna", "gpt-5.4-mini"]
 
     def test_get_available_models_hides_latest_aliases_and_keeps_supported_chatgpt_models(
@@ -132,10 +126,9 @@ class TestGetAvailableModels:
         ]
         mock_provider_registry.get_client.return_value = mock_client
 
-        result_models, source = model_manager.get_available_models(APIProvider.OPENAI)
+        result_models = model_manager.get_available_models(APIProvider.OPENAI)
 
         assert result_models == ["chatgpt-5.6", "gpt-5.4-mini"]
-        assert source == ModelSource.API.value
         assert model_manager.get_cached_models("openai") == ["chatgpt-5.6", "gpt-5.4-mini"]
 
     def test_get_available_models_with_temp_key(self, model_manager, mock_provider_registry, mocker):
@@ -149,20 +142,20 @@ class TestGetAvailableModels:
             return_value=mock_client,
         )
 
-        result_models, source = model_manager.get_available_models(
+        result_models = model_manager.get_available_models(
             APIProvider.OPENAI,
             temp_api_key="sk-temp123",
         )
 
         assert result_models == []
-        assert source == ModelSource.API_TEMP_KEY.value
         mock_openai_client_factory.assert_called_once()
         assert model_manager.get_cached_models("openai") is None
 
     def test_get_available_models_with_temp_key_applies_openai_filters_and_ranking(
         self, model_manager, mock_provider_registry, mocker
     ):
-        """Temporary OpenAI fetch uses exclusion, policy, and ranking rules."""
+        """Temporary OpenAI fetch uses exclusion, policy, and ranking rules, but not the list of the saved key."""
+        model_manager._models_cache["openai"] = ["gpt-5.4-mini"]
         mock_client = mocker.Mock()
         mocker.patch(
             "whisperbridge.core.api_manager.models.get_openai_model_excludes",
@@ -181,15 +174,14 @@ class TestGetAvailableModels:
             return_value=mock_client,
         )
 
-        result_models, source = model_manager.get_available_models(
+        result_models = model_manager.get_available_models(
             APIProvider.OPENAI,
             temp_api_key="sk-temp123",
         )
 
         assert result_models == ["gpt-5.6-luna"]
-        assert source == ModelSource.API_TEMP_KEY.value
         mock_openai_client_factory.assert_called_once()
-        assert model_manager.get_cached_models("openai") is None
+        assert model_manager.get_cached_models("openai") == ["gpt-5.4-mini"]
 
     @pytest.mark.parametrize(("provider", "key", "error"), [
         (APIProvider.OPENAI, "sk-" + "a" * 48, openai.APITimeoutError),
@@ -210,20 +202,14 @@ class TestGetAvailableModels:
         assert key in request.headers.get("authorization", request.headers.get("x-goog-api-key"))
         assert request.extensions["timeout"]["read"] == 10
 
-
-
-    def test_get_available_models_unconfigured_provider(self, model_manager, mock_provider_registry, mocker):
-        """Test unconfigured providers ignore cache and return UNCONFIGURED."""
+    def test_get_available_models_without_a_client(self, model_manager):
+        """Without a client the cached list is not used either."""
         # Arrange
-        mock_provider_registry.is_provider_available.return_value = False
         model_manager._models_cache[APIProvider.GOOGLE.value] = ["stale-model"]
 
-        # Act
-        result_models, source = model_manager.get_available_models(APIProvider.GOOGLE)
-
-        # Assert
-        assert result_models == []
-        assert source == ModelSource.UNCONFIGURED.value
+        # Act & Assert
+        with pytest.raises(RuntimeError, match="There is no Google client"):
+            model_manager.get_available_models(APIProvider.GOOGLE)
 
 
 class TestApplyFilters:
@@ -412,8 +398,7 @@ class TestCredentialChangeGuard:
         mock_client.models.list.side_effect = fetch_models
         mock_provider_registry.get_client.return_value = mock_client
 
-        result_models, source = model_manager.get_available_models(APIProvider.OPENAI)
+        result_models = model_manager.get_available_models(APIProvider.OPENAI)
 
         assert result_models == ["gpt-5.4-mini"]
-        assert source == ModelSource.API.value
         assert model_manager.get_cached_models("openai") is None
