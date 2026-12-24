@@ -80,8 +80,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         """React to changes made in the settings dialogs."""
         if key in API_STATE_SETTINGS:
             self._update_api_state_and_ui()
-        elif key == "translator_font_size":
-            self.view.set_font_size(new_value)
+        elif key in ("compact_view", "overlay_side_buttons_autohide", "translator_font_size"):
+            self._update_layout()
         elif key == "text_styles":
             self.view.refresh_styles(new_value)
         elif key in ("ui_source_language", "ui_target_language"):
@@ -181,7 +181,6 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         """Show the translator-specific settings dialog."""
         if self._translator_settings_dialog is None:
             dialog = TranslatorSettingsDialog(self)
-            dialog.layout_settings_changed.connect(self._update_layout)
             dialog.destroyed.connect(lambda: setattr(self, "_translator_settings_dialog", None))
             self._translator_settings_dialog = dialog
 
