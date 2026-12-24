@@ -76,7 +76,8 @@ def test_rejected_request_logs_the_reason_without_the_text(provider, log):
     assert recognize_text(Image.new("RGB", (8, 8))).error
 
     _assert_private(log)
-    assert any("rejected" in line for line in log)
+    for failure in ("Translation failed", "Styling failed", "Text recognition failed"):
+        assert any(failure in line and "rejected" in line for line in log)
 
 
 def test_typed_keys_are_not_logged(log):

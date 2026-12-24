@@ -352,7 +352,6 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self._end_request()
 
         if not success:
-            logger.error(f"Translation failed: {result.message}")
             self._show_error(result, f" ({elapsed})")
             return
 
