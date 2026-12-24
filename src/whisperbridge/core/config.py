@@ -95,15 +95,19 @@ def filter_openai_model_selection(model_ids: List[str]) -> List[str]:
     return [m for m in model_ids if (model_version(m) or (0, 0)) >= OPENAI_MODEL_POLICY.minimum_version]
 
 
+# Models that do other work than reading and writing text, and old copies ("-001", "-preview-05-20").
+# Live and embedding models are not here: they cannot be called the usual way and never get into the list.
 GOOGLE_MODEL_EXCLUDE_DEFAULT: List[str] = [
-    "embedding",
-    "robotics",
-    "gemini-3-pro-image-preview",
+    "image",
+    "nano-banana",
+    "omni",
+    "transcribe",
+    "decision",
     "audio",
     "tts",
+    "robotics",
     "001",
     "exp",
-    "computer-use",
     "preview-",
 ]
 

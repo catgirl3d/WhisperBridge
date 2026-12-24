@@ -246,17 +246,19 @@ class TestApplyFilters:
 
         assert model_manager.apply_filters(APIProvider.OPENAI, sorted(expected)) == expected
 
-    def test_apply_filters_google_excludes(self, model_manager, mocker):
-        """Only Gemini models are offered, without the excluded ones."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_google_model_excludes",
-            return_value=["embedding", "audio"],
-        )
-        models = ["gemini-2.5-flash", "palm-2", "gemini-1.5-pro", "embedding-001"]
+    def test_only_google_models_for_text_are_offered(self, model_manager):
+        """With the real exclusions: no other families, no models for pictures, video, speech, robots or decisions."""
+        others = [
+            "gemma-4", "gemini-3-pro-image", "gemini-3.1-flash-lite-image", "gemini-nano-banana-3", "gemini-omni-1.2-flash",
+            "gemini-3.5-transcribe", "gemini-transcribe-1", "gemini-decision-2", "gemini-3.8-flash-tts",
+            "gemini-2.5-flash-native-audio-latest", "gemini-robotics-er-2-preview",
+            "gemini-2.5-computer-use-preview-10-2025", "gemini-2.0-flash-001", "gemini-2.0-flash-exp",
+            "gemini-2.5-flash-preview-05-20",
+        ]
 
-        result = model_manager.apply_filters(APIProvider.GOOGLE, models)
+        result = model_manager.apply_filters(APIProvider.GOOGLE, [*others, "gemini-3.1-pro-preview", "gemini-4-neon"])
 
-        assert result == ["gemini-2.5-flash", "gemini-1.5-pro"]
+        assert result == ["gemini-4-neon", "gemini-3.1-pro-preview"]
 
     def test_google_models_are_sorted_by_version(self, model_manager):
         """The newest first, within a version flash, pro, then by name. Names without a version are last."""
