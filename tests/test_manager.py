@@ -479,3 +479,41 @@ class TestGetAvailableModelsSync:
 
         # Assert
         assert models == ["gpt-5.7"]
+
+
+class TestAPIManagerHelperMethods:
+    """Targeted tests for APIManager helper methods."""
+
+    def test_resolve_provider_uses_config_and_client(self, api_manager, mock_config_service, mocker):
+        """Test that provider resolution uses configured provider when a client exists."""
+        api_manager._providers._clients[APIProvider.OPENAI] = mocker.Mock()
+        mock_config_service.get_setting.side_effect = lambda key: {
+            "api_provider": "openai",
+        }.get(key)
+
+        assert api_manager._resolve_provider() == APIProvider.OPENAI
+
+    def test_resolve_provider_raises_on_invalid_provider(self, api_manager, mock_config_service):
+        """Test that provider resolution fails for an unknown provider value."""
+        mock_config_service.get_setting.side_effect = lambda key: {
+            "api_provider": "not-a-provider",
+        }.get(key)
+
+        with pytest.raises(RuntimeError):
+            api_manager._resolve_provider()
+
+    def test_resolve_provider_raises_when_client_missing(self, api_manager, mock_config_service):
+        """Test that provider resolution fails when provider is configured but client is missing."""
+        # Ensure client is missing
+        api_manager._providers.clear()
+        mock_config_service.get_setting.side_effect = lambda key: {
+            "api_provider": "openai",
+        }.get(key)
+
+        with pytest.raises(RuntimeError):
+            api_manager._resolve_provider()
+
+    def test_resolve_model_llm_missing_raises(self, api_manager):
+        """Test that LLM model resolution raises when model selection is empty."""
+        with pytest.raises(ValueError, match="missing"):
+            api_manager._resolve_model("  ", missing_message="missing")

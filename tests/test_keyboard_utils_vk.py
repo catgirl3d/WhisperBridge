@@ -4,7 +4,6 @@ Unit tests for VK-encoding functionality in KeyboardUtils.
 Tests the VK code resolution and mapping for hotkey handling.
 """
 
-import pytest
 from whisperbridge.utils.keyboard_utils import KeyboardUtils, WIN_VK_MAP, _VK_TO_NAME_MAP
 
 
