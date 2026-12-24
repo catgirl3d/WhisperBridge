@@ -84,23 +84,16 @@ OPENAI_MODEL_POLICY = OpenAIModelPolicy(
 )
 
 
+def openai_model_version(model_id: str) -> Optional[tuple[int, int]]:
+    """(5, 4) for "gpt-5.4-mini", None for a name without a version."""
+    match = re.match(r"(?:gpt|chatgpt)-(\d+)(?:\.(\d+))?", model_id.lower())
+    return (int(match.group(1)), int(match.group(2) or 0)) if match else None
+
+
 def filter_openai_model_selection(model_ids: List[str]) -> List[str]:
     """Keep the current model families while allowing future GPT versions."""
-    return [
-        model_id
-        for model_id in model_ids
-        if _is_openai_model_allowed_for_selection(model_id)
-    ]
+    return [m for m in model_ids if (openai_model_version(m) or (0, 0)) >= OPENAI_MODEL_POLICY.minimum_version]
 
-
-def _is_openai_model_allowed_for_selection(model_id: str) -> bool:
-    lowered = model_id.lower()
-    match = re.match(r"^(?:gpt|chatgpt)-(\d+)(?:\.(\d+))?", lowered)
-    if not match:
-        return False
-
-    version = (int(match.group(1)), int(match.group(2) or 0))
-    return version >= OPENAI_MODEL_POLICY.minimum_version
 
 GOOGLE_MODEL_EXCLUDE_DEFAULT: List[str] = [
     "embedding",

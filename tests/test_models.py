@@ -225,34 +225,29 @@ class TestApplyFilters:
 
         assert result == ["gpt-5.6-luna", "gpt-5.4-mini"]
 
-    def test_apply_filters_openai_prefix_and_substring_excludes(self, model_manager, mocker):
-        """OpenAI exclusions support both prefixes and substrings."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=["legacy-prefix", "audio"],
-        )
-        models = ["legacy-prefix-model", "gpt-5.4-audio-preview", "gpt-5.7", "moderation-model"]
+    def test_only_current_gpt_models_are_offered(self, model_manager):
+        """With the real exclusions: no other kinds, old versions, snapshots, or models without Chat Completions."""
+        others = [
+            "whisper-1", "omni-moderation-latest", "text-embedding-3-large", "gpt-image-2", "gpt-realtime-2",
+            "gpt-3.5-turbo", "gpt-4o-mini", "gpt-4.1", "gpt-5.2", "chatgpt-4o-latest",
+            "gpt-5.5-2026-04-23", "gpt-6-luna-2027-01-05", "gpt-5.5-pro", "chatgpt-5.6-latest", "gpt-5.4-audio-preview",
+        ]
 
-        result = model_manager.apply_filters(APIProvider.OPENAI, models)
+        result = model_manager.apply_filters(APIProvider.OPENAI, [*others, "gpt-6-luna", "chatgpt-5.6"])
 
-        assert result == ["gpt-5.7"]
+        assert result == ["gpt-6-luna", "chatgpt-5.6"]
 
-    def test_apply_filters_openai_excludes_non_chat_models(self, model_manager, mocker):
-        """OpenAI selection keeps only GPT and ChatGPT model families."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=[],
-        )
+    def test_openai_models_are_sorted_by_version(self, model_manager):
+        """The newest first, within a version nano, mini, then by name. Versions are numbers: 10 is newer than 6."""
+        expected = [
+            "gpt-10", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-6-sol",
+            "gpt-5.6", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4-nano", "gpt-5.4-mini", "gpt-5.4",
+        ]
 
-        result = model_manager.apply_filters(
-            APIProvider.OPENAI,
-            ["gpt-5.4-mini", "chatgpt-5.6-latest", "omni-moderation-latest"],
-        )
-
-        assert result == ["gpt-5.4-mini", "chatgpt-5.6-latest"]
+        assert model_manager.apply_filters(APIProvider.OPENAI, sorted(expected)) == expected
 
     def test_apply_filters_google_excludes(self, model_manager, mocker):
-        """Google exclusions remove matching models and retain others."""
+        """Only Gemini models are offered, without the excluded ones."""
         mocker.patch(
             "whisperbridge.core.api_manager.models.get_google_model_excludes",
             return_value=["embedding", "audio"],
@@ -261,10 +256,7 @@ class TestApplyFilters:
 
         result = model_manager.apply_filters(APIProvider.GOOGLE, models)
 
-        assert "gemini-2.5-flash" in result
-        assert "gemini-1.5-pro" in result
-        assert "palm-2" in result
-        assert "embedding-001" not in result
+        assert result == ["gemini-2.5-flash", "gemini-1.5-pro"]
 
     def test_google_model_ranking(self, model_manager, mocker):
         """Google models are ranked flash, pro, other, with latest last."""
@@ -309,54 +301,6 @@ class TestApplyFilters:
             "gemini-1.0",
             "gemini-1.0-latest",
         ]
-
-    def test_openai_model_ranking(self, model_manager, mocker):
-        """Current GPT models are ranked by version and model family."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=[],
-        )
-        models = [
-            "gpt-5.4-mini",
-            "gpt-5.6-luna",
-            "gpt-5.7",
-            "gpt-5.4",
-            "gpt-5.7-latest",
-        ]
-
-        result = model_manager.apply_filters(APIProvider.OPENAI, models)
-
-        assert result == [
-            "gpt-5.7",
-            "gpt-5.6-luna",
-            "gpt-5.4-mini",
-            "gpt-5.4",
-            "gpt-5.7-latest",
-        ]
-
-    def test_openai_model_ranking_keeps_latest_aliases_last(self, model_manager, mocker):
-        """Current-model latest aliases stay at the end."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=[],
-        )
-        models = ["gpt-5.7-latest", "gpt-5.4-mini", "gpt-5.6-luna"]
-
-        result = model_manager.apply_filters(APIProvider.OPENAI, models)
-
-        assert result == ["gpt-5.6-luna", "gpt-5.4-mini", "gpt-5.7-latest"]
-
-    def test_openai_model_ranking_with_current_versions(self, model_manager, mocker):
-        """Current versions precede reasoning and latest aliases."""
-        mocker.patch(
-            "whisperbridge.core.api_manager.models.get_openai_model_excludes",
-            return_value=[],
-        )
-        models = ["gpt-5.7-latest", "gpt-5.4-mini", "gpt-5.6-luna"]
-
-        result = model_manager.apply_filters(APIProvider.OPENAI, models)
-
-        assert result == ["gpt-5.6-luna", "gpt-5.4-mini", "gpt-5.7-latest"]
 
 
 class TestCredentialChangeGuard:
