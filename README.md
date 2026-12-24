@@ -19,7 +19,7 @@ Desktop application for instant on-screen text translation. BYOK (Bring Your Own
 
 ## Quick Start
 
-**Requirements:** Python 3.10+ (Windows/macOS/Linux)
+**Requirements:** Windows 10/11, Python 3.10+
 
 ### Setup
 
@@ -28,11 +28,7 @@ Desktop application for instant on-screen text translation. BYOK (Bring Your Own
 python -m venv .venv
 
 # Activate virtual environment
-# Windows
 .venv\Scripts\activate
-
-# macOS/Linux
-source .venv/bin/activate
 
 # Install dependencies
 pip install -r requirements.txt
@@ -63,8 +59,7 @@ python src/main.py
 
 ### Settings Location
 
-- **Windows:** `%USERPROFILE%\.whisperbridge\`
-- **macOS/Linux:** `~/.whisperbridge/`
+`%USERPROFILE%\.whisperbridge\`
 
 ### API Key Setup
 
@@ -150,10 +145,9 @@ pytest --cov=whisperbridge tests/
 
 - **OCR Engine:** LLM-based Vision (OpenAI/Google) for text recognition
 - **Translation API:** OpenAI, Google Gemini, DeepL
-- **UI Framework:** Qt/PySide6 for cross-platform interface
+- **UI Framework:** Qt/PySide6
 - **Security:** Keyring for secure API key storage
 
 ## Supported Platforms
 
 - Windows 10/11
-- macOS 10.15+

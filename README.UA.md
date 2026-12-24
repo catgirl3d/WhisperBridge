@@ -17,7 +17,7 @@
 
 ## Швидкий старт
 
-**Системні вимоги:** Python 3.10+ (Windows/macOS/Linux)
+**Системні вимоги:** Windows 10/11, Python 3.10+
 
 ### Встановлення
 
@@ -26,11 +26,7 @@
 python -m venv .venv
 
 # Активація віртуального середовища
-# Windows
 .venv\Scripts\activate
-
-# macOS/Linux
-source .venv/bin/activate
 
 # Встановлення залежностей
 pip install -r requirements.txt
@@ -61,8 +57,7 @@ python src/main.py
 
 ### Розташування файлів налаштувань
 
-- **Windows:** `%USERPROFILE%\.whisperbridge\`
-- **macOS/Linux:** `~/.whisperbridge/`
+`%USERPROFILE%\.whisperbridge\`
 
 ### Налаштування API ключа
 
@@ -146,10 +141,9 @@ pytest --cov=whisperbridge tests/
 
 - **OCR рушій:** LLM-based Vision (OpenAI/Google) для розпізнавання тексту
 - **API перекладу:** OpenAI, Google Gemini, DeepL
-- **UI фреймворк:** Qt/PySide6 для кросплатформного інтерфейсу
+- **UI фреймворк:** Qt/PySide6
 - **Безпека:** Keyring для безпечного зберігання API ключів
 
 ## Підтримувані платформи
 
 - Windows 10/11
-- macOS 10.15+

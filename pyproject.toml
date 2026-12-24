@@ -20,7 +20,7 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -49,14 +49,9 @@ build = ["build", "twine"]
 docs = ["sphinx", "sphinx-rtd-theme"]
 
 [project.urls]
-Homepage = "https://github.com/yourusername/whisperbridge"
-Documentation = "https://whisperbridge.readthedocs.io/"
-Repository = "https://github.com/yourusername/whisperbridge"
-"Bug Reports" = "https://github.com/yourusername/whisperbridge/issues"
-Changelog = "https://github.com/yourusername/whisperbridge/blob/main/CHANGELOG.md"
-
-[project.scripts]
-whisperbridge = "src.main:main"
+Homepage = "https://github.com/catgirl3d/WhisperBridge"
+"Bug Reports" = "https://github.com/catgirl3d/WhisperBridge/issues"
+Changelog = "https://github.com/catgirl3d/WhisperBridge/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
