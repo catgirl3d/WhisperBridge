@@ -229,7 +229,7 @@ class SettingsDialog(QDialog, SettingsObserver):
             _hint_label(QLabel("OpenAI Vision Model:"), "api.vision_model_openai"), self.openai_vision_model_combo
         )
 
-        self.google_vision_model_edit = QLineEdit(placeholderText="e.g., gemini-pro-vision")
+        self.google_vision_model_edit = QLineEdit(placeholderText="e.g., gemini-3.6-flash")
         model_layout.addRow(
             _hint_label(QLabel("Google Vision Model:"), "api.vision_model_google"), self.google_vision_model_edit
         )

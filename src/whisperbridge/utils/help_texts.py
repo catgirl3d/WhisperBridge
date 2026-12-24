@@ -31,11 +31,11 @@ HELP_TEXTS = {
     },
     "api.vision_model_openai": {
         "tooltip": "Model for OpenAI vision tasks (OCR with images).",
-        "detailed": "<b>OpenAI Vision Model</b><br>Used for OCR when processing screenshots. Requires vision-capable model like gpt-4-vision."
+        "detailed": "<b>OpenAI Vision Model</b><br>Used for OCR when processing screenshots. Requires vision-capable model like gpt-6-luna."
     },
     "api.vision_model_google": {
         "tooltip": "Model for Google vision tasks (OCR with images).",
-        "detailed": "<b>Google Vision Model</b><br>Used for OCR when processing screenshots. Requires vision-capable model like gemini-pro-vision."
+        "detailed": "<b>Google Vision Model</b><br>Used for OCR when processing screenshots. Requires vision-capable model like gemini-3.6-flash."
     },
     "api.deepl_plan": {
         "tooltip": "Select your DeepL subscription plan (free or pro).",
