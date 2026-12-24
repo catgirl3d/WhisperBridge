@@ -5,6 +5,7 @@ Tests validate key behaviors without hitting real network.
 """
 
 import base64
+import httpx
 import pytest
 from types import SimpleNamespace
 
@@ -384,3 +385,22 @@ class TestParseDataUrl:
         # Suffix is matched by .+ but fails strict base64 validation
         with pytest.raises(ValueError, match="Failed to decode base64 data"):
             fake_google_client._parse_data_url(data_url)
+
+
+def test_only_models_that_answer_generate_content_are_listed(monkeypatch, fake_google_client):
+    methods = {
+        "gemini-4-carbon": ["generateContent", "countTokens"],
+        "gemini-4-live-translate": ["bidiGenerateContent"],
+        "gemini-embedding-2": ["embedContent"],
+        "gemini-of-unknown-use": None,
+        "gemma-4": ["generateContent"],
+    }
+    reply = {"models": [
+        {"name": f"models/{name}", **({"supportedGenerationMethods": known} if known else {})}
+        for name, known in methods.items()
+    ]}
+    monkeypatch.setattr(
+        httpx.HTTPTransport, "handle_request", lambda _, request: httpx.Response(200, json=reply, request=request)
+    )
+
+    assert [model.id for model in fake_google_client.models.list().data] == ["gemini-4-carbon", "gemma-4"]

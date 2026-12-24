@@ -242,14 +242,9 @@ class GoogleChatClientAdapter:
         return decoded_data, mime_type
 
     def _list_models(self) -> Any:
-        data = []
-        for model in self._client.models.list():
-            model_name = getattr(model, "name", "")
-            if "/" in model_name:
-                model_name = model_name.split("/")[-1]
-            # Simplified filter: any Gemini-branded model that isn't for embeddings
-            if model_name.lower().startswith("gemini-") and "embedding" not in model_name.lower():
-                model_info = SimpleNamespace()
-                model_info.id = model_name
-                data.append(model_info)
-        return SimpleNamespace(data=data)
+        """The models that answer generateContent, the only method used here. Live and embedding models do not."""
+        return SimpleNamespace(data=[
+            SimpleNamespace(id=model.name.removeprefix("models/"))
+            for model in self._client.models.list()
+            if "generateContent" in (model.supported_actions or [])
+        ])
