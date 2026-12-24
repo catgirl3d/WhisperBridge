@@ -121,7 +121,12 @@ def test_hotkey_callback_does_not_hold_service_lock(hotkey_service):
         pause_thread.join(timeout=1)
 
 
-def test_clear_hotkeys_skips_queued_callback(hotkey_service, mocker, monkeypatch):
+@pytest.mark.parametrize("end", [
+    lambda service: service.clear_hotkeys(),
+    lambda service: service.set_paused(True),
+    lambda service: service.stop(),
+], ids=["clear", "pause", "stop"])
+def test_press_on_its_way_is_dropped(hotkey_service, mocker, monkeypatch, end):
     monkeypatch.setattr(KeyboardUtils, "get_platform", lambda: "windows")
     monkeypatch.setattr(KeyboardUtils, "get_vks_for_hotkey", lambda _: {16, 17, 65})
     callback = mocker.Mock()
@@ -129,29 +134,10 @@ def test_clear_hotkeys_skips_queued_callback(hotkey_service, mocker, monkeypatch
     hotkey_service.register_hotkey("ctrl+shift+a", callback)
     hotkey_service._register_all_hotkeys()
     mocker.patch.object(hotkey_service._executor, "start", side_effect=queued.append)
+    for vk in (17, 16, 65):
+        hotkey_service._on_press_raw(SimpleNamespace(vk=vk))
 
-    hotkey_service._on_press_raw(SimpleNamespace(vk=17))
-    hotkey_service._on_press_raw(SimpleNamespace(vk=16))
-    hotkey_service._on_press_raw(SimpleNamespace(vk=65))
-    hotkey_service.clear_hotkeys()
-
-    queued[0].run()
-    callback.assert_not_called()
-
-
-def test_pause_skips_queued_callback(hotkey_service, mocker, monkeypatch):
-    monkeypatch.setattr(KeyboardUtils, "get_platform", lambda: "windows")
-    monkeypatch.setattr(KeyboardUtils, "get_vks_for_hotkey", lambda _: {16, 17, 65})
-    callback = mocker.Mock()
-    queued = []
-    hotkey_service.register_hotkey("ctrl+shift+a", callback)
-    hotkey_service._register_all_hotkeys()
-    mocker.patch.object(hotkey_service._executor, "start", side_effect=queued.append)
-
-    hotkey_service._on_press_raw(SimpleNamespace(vk=17))
-    hotkey_service._on_press_raw(SimpleNamespace(vk=16))
-    hotkey_service._on_press_raw(SimpleNamespace(vk=65))
-    hotkey_service.set_paused(True)
+    end(hotkey_service)
 
     queued[0].run()
     callback.assert_not_called()
@@ -177,6 +163,10 @@ def test_start_listener_failure_cleans_up(hotkey_service, mocker, monkeypatch):
 
     assert not hotkey_service.start()
     assert hotkey_service._listener is None
+    new_listener.stop.assert_called_once_with()
+
+    new_listener.start.side_effect = None
+    assert hotkey_service.start()
 
 
 def test_hotkey_set_after_a_start_without_hotkeys_works_without_a_restart(ui, mocker):

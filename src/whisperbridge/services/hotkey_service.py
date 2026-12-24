@@ -51,7 +51,6 @@ class HotkeyService:
         self._current_vks: Set[int] = set()
         self._triggered_combinations: Set[str] = set()
         self._paused = False
-        self._running = False
         self._listener: Optional[keyboard.Listener] = None
         self._generation = 0
 
@@ -108,7 +107,7 @@ class HotkeyService:
     def start(self) -> bool:
         """Start the global keyboard listener."""
         with self._lock:
-            if self._running:
+            if self._listener:
                 logger.warning("Hotkey service already running")
                 return True
 
@@ -123,25 +122,24 @@ class HotkeyService:
                     on_release=self._on_release_raw,
                 )
                 self._listener.start()
-                self._running = True
                 logger.info(f"Hotkey service started with {len(self._vk_hotkeys)} VK-based hotkeys")
                 return True
             except Exception as e:
                 logger.error(f"Failed to start hotkey service: {e}")
-                self._do_cleanup()
+                self.stop()
                 return False
 
     def stop(self):
-        """Stop the global keyboard listener."""
+        """Stop the global keyboard listener and forget the pressed keys."""
         with self._lock:
-            if not self._running:
-                self._do_cleanup()
-                return
-
-            logger.info("Stopping hotkey service...")
-            self._running = False
-            self._do_cleanup()
-            logger.info("Hotkey service stopped")
+            self._generation += 1
+            if self._listener:
+                self._listener.stop()
+                self._listener = None
+                logger.info("Hotkey service stopped")
+            self._vk_hotkeys.clear()
+            self._current_vks.clear()
+            self._triggered_combinations.clear()
 
     def register_application_hotkeys(
         self,
@@ -180,16 +178,6 @@ class HotkeyService:
                 logger.debug(f"Registered VK-hotkey: {combination} as VKS {vks}")
             except Exception as e:
                 logger.error(f"Failed to register hotkey '{combination}': {e}")
-
-    def _do_cleanup(self):
-        """Release listener resources and transient key state."""
-        self._generation += 1
-        if self._listener:
-            self._listener.stop()
-            self._listener = None
-        self._vk_hotkeys.clear()
-        self._current_vks.clear()
-        self._triggered_combinations.clear()
 
     def _on_press_raw(self, key):
         """Track a raw key press and trigger matching callbacks once."""
@@ -257,5 +245,5 @@ class HotkeyService:
 
     def __del__(self):
         """Ensure listener cleanup during object destruction."""
-        if getattr(self, "_running", False) or getattr(self, "_listener", None):
+        if getattr(self, "_listener", None):
             self.stop()
