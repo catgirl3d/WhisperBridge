@@ -12,7 +12,6 @@ from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from ..core.api_manager.errors import APIError
-from ..core.config import BUILD_OCR_ENABLED
 from ..ui_qt.overlay_window import OverlayWindow
 from ..ui_qt.reader_window import ReaderWindow
 from ..ui_qt.selection_overlay import SelectionOverlayQt
@@ -114,12 +113,6 @@ class UIService:
         """Let the user select an area on a still picture of the desktop: menus and tooltips would vanish from the live one."""
         if self.selection_overlay.isVisible():
             return  # the hotkey was pressed again: the new picture would show the dark selection window
-        if not BUILD_OCR_ENABLED:
-            get_notification_service().error("OCR is not available in this build.")
-            return
-        if not config_service.get_settings().ocr_enabled:
-            get_notification_service().error("OCR is disabled in settings.")
-            return
 
         desktop = QGuiApplication.primaryScreen().virtualGeometry()
         picture = take_screenshot(desktop)

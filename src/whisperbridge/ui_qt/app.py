@@ -80,8 +80,6 @@ class QtApp(QObject, SettingsObserver):
         """Apply a changed setting to the running services."""
         if key in ("translate_hotkey", "quick_translate_hotkey", "copy_translate_hotkey"):
             self.services.reload_hotkeys()
-        elif key == "ocr_enabled":
-            self.services.ui_service.tray_manager.update_ocr_action_state()
         elif key == "show_notifications":
             self.services.notification_service.set_enabled(new_value)
 

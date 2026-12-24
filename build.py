@@ -31,10 +31,6 @@ def run_interactive_mode():
     # Ask about UPX
     use_upx = input("Use UPX compression? (y/n): ").lower().strip() == 'y'
     
-    # Ask about OCR
-    include_ocr_input = input("Include OCR? (y/n): ").lower().strip()
-    include_ocr = include_ocr_input in ('y', 'yes', '1', 'true')
-
     # Ask for build mode if using the dynamic spec
     build_mode = None
     if selected_spec == "WhisperBridge.spec":
@@ -61,7 +57,6 @@ def run_interactive_mode():
 
     return {
         "spec": selected_spec,
-        "ocr": include_ocr,
         "upx": use_upx,
         "upx_dir": r"C:\Tools\upx",  # Default for interactive
         "mode": build_mode,
@@ -73,7 +68,6 @@ def print_build_summary(config):
     mode = config.get('mode') or 'onedir'
     print("\n========== Build Summary ==========")
     print(f"  Spec: {config['spec']}")
-    print(f"  OCR: {bool(config['ocr'])}")
     print(f"  UPX: {bool(config['upx'])}")
     print(f"  Mode: {mode}")
     print("===================================")
@@ -82,7 +76,6 @@ def print_build_summary(config):
 def run_build(config):
     """Executes the PyInstaller build process using the provided configuration."""
     selected_spec = config["spec"]
-    include_ocr = config["ocr"]
     use_upx = config["upx"]
     upx_dir = config["upx_dir"]
     build_mode = config["mode"]
@@ -90,20 +83,17 @@ def run_build(config):
 
     # --- Dynamic Spec Warning ---
     if selected_spec != "WhisperBridge.spec":
-        print("[build.py] Warning: Selected spec might not use dynamic flags (BUILD_OCR_ENABLED, BUILD_MODE).")
+        print("[build.py] Warning: Selected spec might not use dynamic flags (BUILD_MODE).")
     else:
         print("[build.py] Selected the dynamic spec (WhisperBridge.spec) — flags will control the build profile.")
 
     # --- Generate Build Flags ---
     os.makedirs(flags_dir, exist_ok=True)
     
-    build_flags_content = f"BUILD_OCR_ENABLED = {include_ocr}\n"
-    # Legacy alias for older tooling/specs (safe to keep)
-    build_flags_content += "OCR_ENABLED = BUILD_OCR_ENABLED\n"
     if build_mode:
-        build_flags_content += f"BUILD_MODE = '{build_mode}'\n"
+        build_flags_content = f"BUILD_MODE = '{build_mode}'\n"
     else:
-        build_flags_content += "BUILD_MODE = 'onedir'\n"  # Default if not specified
+        build_flags_content = "BUILD_MODE = 'onedir'\n"  # Default if not specified
     build_flags_content += f"USE_UPX = {use_upx}\n"
     
     build_flags_path = os.path.join(flags_dir, '_build_flags.py')
@@ -116,7 +106,6 @@ def run_build(config):
     print(f"[build.py] Use UPX: {use_upx}")
     if use_upx:
         print(f"[build.py] UPX Path: {upx_dir}")
-    print(f"[build.py] BUILD_OCR_ENABLED: {include_ocr}")
     if build_mode:
         print(f"[build.py] Build mode: {build_mode}")
     print(f"[build.py] Generated flags at: {build_flags_path}")
@@ -149,7 +138,6 @@ def main():
     """Main entry point that decides between interactive and non-interactive modes."""
     parser = argparse.ArgumentParser(description="Build WhisperBridge via PyInstaller")
     parser.add_argument("--spec", help="Spec file to use (required for non-interactive mode)")
-    parser.add_argument("--ocr", action="store_true", help="Include OCR support")
     parser.add_argument("--upx", action="store_true", help="Use UPX compression")
     parser.add_argument("--upx-dir", default=r"C:\Tools\upx", help="Path to UPX directory")
     parser.add_argument("--mode", choices=["onefile", "onedir", "onedir_console"], help="Build mode for dynamic spec")
@@ -168,7 +156,6 @@ def main():
         args = parser.parse_args()
         config = {
             "spec": args.spec,
-            "ocr": args.ocr,
             "upx": args.upx,
             "upx_dir": args.upx_dir,
             "mode": args.mode,

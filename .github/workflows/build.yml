@@ -57,7 +57,7 @@ jobs:
     - name: Build executable
       shell: pwsh
       run: |
-        python build.py --spec WhisperBridge.spec --ocr --upx --upx-dir "$env:UPX_DIR" --mode onefile
+        python build.py --spec WhisperBridge.spec --upx --upx-dir "$env:UPX_DIR" --mode onefile
 
     - name: Create Release
       uses: softprops/action-gh-release@v1

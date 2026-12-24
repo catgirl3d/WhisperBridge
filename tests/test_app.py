@@ -17,7 +17,6 @@ from whisperbridge.services.config_service import config_service
 from whisperbridge.services.copy_translate_service import CopyTranslateService
 from whisperbridge.services.translation_service import TranslationResponse
 from whisperbridge.ui_qt import app as app_module
-from whisperbridge.ui_qt import tray
 
 CTRL, ALT, SHIFT = 17, 18, 16
 INFO = QSystemTrayIcon.MessageIcon.Information
@@ -28,8 +27,6 @@ def start_app(qtbot, mocker, monkeypatch):
     """Function that starts the application with the given settings."""
     apps = []
     messages = []
-    for module in (hotkey_service, tray, ui_service):
-        monkeypatch.setattr(module, "BUILD_OCR_ENABLED", True)
     monkeypatch.setattr(notification_service, "_notification_service", None)
     mocker.patch.object(hotkey_service.keyboard, "Listener")
     mocker.patch.object(app_services, "init_api_manager")
@@ -90,7 +87,7 @@ def test_window_hotkey_shows_and_hides_the_translator_and_can_be_changed(start_a
 
 def test_ocr_hotkey_starts_the_selection(start_app, qtbot, mocker):
     mocker.patch.object(ui_service, "take_screenshot")  # the real screen is not read
-    app = start_app(translate_hotkey="ctrl+shift+o", ocr_enabled=True)
+    app = start_app(translate_hotkey="ctrl+shift+o")
     start = mocker.patch.object(app.services.ui_service.selection_overlay, "start")
 
     press(app, CTRL, SHIFT, ord("O"))
@@ -127,18 +124,6 @@ def test_failed_copy_translate_is_named_in_the_window(start_app, qtbot, mocker):
     view = app.services.ui_service.overlay_windows["copy_translate"].view
     assert view.status_label.text() == "Request timed out"
     assert view.original_text.toPlainText() == "hello"
-
-
-def test_ocr_switch_updates_the_tray_menu(start_app):
-    app = start_app(ocr_enabled=False)
-    action = app.services.ui_service.tray_manager.activate_ocr_action
-    assert not action.isEnabled()
-
-    config_service.set_setting("ocr_enabled", True)
-    assert action.isEnabled()
-
-    config_service.set_setting("ocr_enabled", False)
-    assert not action.isEnabled()
 
 
 def test_notification_from_a_background_thread_is_shown_by_the_tray(start_app, qtbot):

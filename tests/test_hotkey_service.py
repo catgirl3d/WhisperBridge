@@ -27,10 +27,7 @@ def test_register_hotkey_normalizes_and_rejects_duplicates(hotkey_service, mocke
     assert not hotkey_service.register_hotkey("ctrl+unknown", callback)
 
 
-def test_register_application_hotkeys_stores_callbacks_directly(
-    hotkey_service, mocker, monkeypatch
-):
-    monkeypatch.setattr(hotkey_module, "BUILD_OCR_ENABLED", True)
+def test_register_application_hotkeys_stores_callbacks_directly(hotkey_service, mocker):
     settings = SimpleNamespace(
         translate_hotkey="ctrl+shift+t",
         quick_translate_hotkey="ctrl+shift+q",
@@ -47,6 +44,35 @@ def test_register_application_hotkeys_stores_callbacks_directly(
         "ctrl+shift+q": callbacks[1],
         "ctrl+shift+c": callbacks[2],
     }
+
+
+def test_repeated_application_hotkey_keeps_the_first_and_the_service_starts(hotkey_service, mocker, monkeypatch):
+    """Translate and quick translate share a combination: the first one is registered, the repeat is refused."""
+    monkeypatch.setattr(KeyboardUtils, "get_platform", lambda: "windows")
+    vk_map = {"ctrl+shift+t": {16, 17, 84}, "ctrl+shift+c": {16, 17, 67}}
+    monkeypatch.setattr(KeyboardUtils, "get_vks_for_hotkey", vk_map.__getitem__)
+    mocker.patch.object(hotkey_module.keyboard, "Listener")
+    queued = []
+    mocker.patch.object(hotkey_service._executor, "start", side_effect=queued.append)
+    settings = SimpleNamespace(
+        translate_hotkey="ctrl+shift+t",
+        quick_translate_hotkey="ctrl+shift+t",
+        copy_translate_hotkey="ctrl+shift+c",
+    )
+    config_service = mocker.Mock()
+    config_service.get_settings.return_value = settings
+    on_translate, on_quick_translate, on_copy_translate = (mocker.Mock() for _ in range(3))
+
+    hotkey_service.register_application_hotkeys(config_service, on_translate, on_quick_translate, on_copy_translate)
+
+    assert hotkey_service._hotkeys == {"ctrl+shift+t": on_translate, "ctrl+shift+c": on_copy_translate}
+    assert hotkey_service.start()
+    for vk in (17, 16, 84):
+        hotkey_service._on_press_raw(SimpleNamespace(vk=vk))
+    for runnable in queued:
+        runnable.run()
+    on_translate.assert_called_once_with()
+    on_quick_translate.assert_not_called()
 
 
 def test_hotkey_triggers_once_until_release(hotkey_service, mocker, monkeypatch):

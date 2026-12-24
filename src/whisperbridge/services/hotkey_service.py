@@ -19,7 +19,6 @@ except ImportError:
     PYNPUT_AVAILABLE = False
     keyboard = None
 
-from ..core.config import BUILD_OCR_ENABLED
 from ..utils.keyboard_utils import KeyboardUtils
 
 
@@ -149,18 +148,10 @@ class HotkeyService:
         on_copy_translate,
     ):
         """Register the application's configured hotkeys."""
-        try:
-            current_settings = config_service.get_settings()
-
-            if BUILD_OCR_ENABLED:
-                self.register_hotkey(current_settings.translate_hotkey, on_translate)
-
-            if current_settings.quick_translate_hotkey != current_settings.translate_hotkey:
-                self.register_hotkey(current_settings.quick_translate_hotkey, on_quick_translate)
-
-            self.register_hotkey(current_settings.copy_translate_hotkey, on_copy_translate)
-        except Exception as e:
-            logger.error(f"Failed to register default hotkeys: {e}")
+        current_settings = config_service.get_settings()
+        self.register_hotkey(current_settings.translate_hotkey, on_translate)
+        self.register_hotkey(current_settings.quick_translate_hotkey, on_quick_translate)
+        self.register_hotkey(current_settings.copy_translate_hotkey, on_copy_translate)
 
     def _register_all_hotkeys(self):
         """Resolve registered combinations to VK codes."""

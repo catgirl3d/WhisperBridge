@@ -18,7 +18,6 @@ BLUE = QRect(80, 50, 300, 80)  # in the picture of the desktop
 @pytest.fixture
 def capture(ui, mocker):
     """The screen is fake: a red desktop with a blue rectangle on it."""
-    mocker.patch.object(ui_service, "BUILD_OCR_ENABLED", True)
     screen = mocker.patch.object(ui_service, "QGuiApplication").primaryScreen.return_value
     screen.virtualGeometry.return_value = DESKTOP
     picture = QPixmap(DESKTOP.size())
@@ -81,21 +80,6 @@ def test_canceled_selection_recognizes_nothing(ui, capture, qtbot):
 
     ui.app.create_and_run_worker.assert_not_called()
     ui.notifier.info.assert_called_once_with("Canceled")
-
-
-@pytest.mark.parametrize(
-    ("in_build", "in_settings", "message"),
-    [(False, True, "OCR is not available in this build."), (True, False, "OCR is disabled in settings.")],
-)
-def test_switched_off_ocr_says_so_instead_of_starting(ui, capture, mocker, in_build, in_settings, message):
-    mocker.patch.object(ui_service, "BUILD_OCR_ENABLED", in_build)
-    config_service.update_settings({"ocr_enabled": in_settings})
-
-    ui.activate_ocr()
-
-    capture.assert_not_called()
-    assert not ui.selection_overlay.isVisible()
-    ui.notifier.error.assert_called_once_with(message)
 
 
 def _run_ocr_worker(ui, mocker):

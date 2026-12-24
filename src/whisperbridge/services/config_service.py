@@ -15,7 +15,7 @@ from keyring.errors import PasswordDeleteError
 from loguru import logger
 from pydantic import ValidationError
 
-from ..core.config import BUILD_OCR_ENABLED, Settings, ensure_config_dir
+from ..core.config import Settings, ensure_config_dir
 from ..core.provider_catalog import get_supported_provider_values
 
 KEYRING_SERVICE = "whisperbridge"
@@ -118,9 +118,6 @@ class ConfigService:
             api_key = self._load_api_key(name)
             if api_key:
                 data[name] = api_key
-
-        if not BUILD_OCR_ENABLED:
-            data["ocr_enabled"] = False
 
         try:
             settings = Settings(**data)

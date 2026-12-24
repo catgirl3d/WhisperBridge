@@ -32,7 +32,6 @@ from PySide6.QtWidgets import (
 from ..core.config import (
     API_TIMEOUT_MAX,
     API_TIMEOUT_MIN,
-    BUILD_OCR_ENABLED,
     OPENAI_REASONING_EFFORT_OPTIONS,
     GoogleReasoningEffort,
     Settings,
@@ -112,8 +111,7 @@ class SettingsDialog(QDialog, SettingsObserver):
         self._create_general_tab()
         self._create_api_tab()
         self._create_translation_tab()
-        if BUILD_OCR_ENABLED:
-            self._create_ocr_tab()
+        self._create_ocr_tab()
         self._create_hotkeys_tab()
         self._create_stylist_tab()
 
@@ -151,9 +149,8 @@ class SettingsDialog(QDialog, SettingsObserver):
             ),
             "log_level": (self.log_level_combo.currentText, self.log_level_combo.setCurrentText),
             "show_notifications": (self.show_notifications_check.isChecked, self.show_notifications_check.setChecked),
+            "ocr_llm_prompt": (self.ocr_llm_prompt_edit.toPlainText, self.ocr_llm_prompt_edit.setPlainText),
         }
-        if BUILD_OCR_ENABLED:
-            self._fields["ocr_llm_prompt"] = (self.ocr_llm_prompt_edit.toPlainText, self.ocr_llm_prompt_edit.setPlainText)
         for provider, edit in self.api_key_edits.items():
             self._fields[f"{provider}_api_key"] = (
                 lambda edit=edit: edit.text().strip() or None,
