@@ -1,4 +1,4 @@
-"""Integration-style tests for token management across API manager paths."""
+"""Tests of the requests that APIManager builds."""
 import pytest
 
 from whisperbridge.core.api_manager import APIManager
@@ -22,88 +22,8 @@ def api_manager(mock_config_service, mocker):
     return manager
 
 
-class TestAPIManagerTokenIntegration:
-    """API manager token integration tests."""
-
-    def test_api_manager_vision_uses_hard_output_limit(self, api_manager, mock_config_service, mocker):
-        """
-        Test that APIManager.make_vision_request passes the hard token limit.
-
-        This verifies that the vision request path builds LLM params and forwards
-        max_completion_tokens to the provider request.
-        """
-        # Setup mock client
-        mock_client = mocker.Mock()
-        
-        # Mock the chat.completions.create method
-        mock_response = mocker.Mock()
-        mock_response.choices = [mocker.Mock(message=mocker.Mock(content="Test response"))]
-        mock_client.chat.completions.create.return_value = mock_response
-        
-        # Configure the manager
-        api_manager._providers._clients[APIProvider.OPENAI] = mock_client
-        mock_config_service.get_setting.side_effect = lambda key: {
-            "api_provider": "openai",
-            "api_timeout": 30,
-        }.get(key)
-        
-        # Create a vision request with a text prompt
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": "Describe this image"},
-                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,test"}}
-                ]
-            }
-        ]
-        
-        # Call vision request
-        api_manager.make_vision_request(messages, "gpt-5.6-luna")
-        
-        # Verify adapter was called
-        assert mock_client.chat.completions.create.called
-        
-        call_args = mock_client.chat.completions.create.call_args
-        assert call_args is not None
-        assert 'temperature' not in call_args.kwargs
-        assert call_args.kwargs.get('max_completion_tokens') == 128000
-
 class TestTranslationRequestTokenIntegration:
     """Additional integration tests for translation requests."""
-
-    def test_translation_request_uses_hard_output_limit(self, api_manager, mock_config_service, mocker):
-        """Test that translation requests use the hard output limit."""
-        # Setup mock client
-        mock_client = mocker.Mock()
-        
-        # Mock the chat.completions.create method
-        mock_response = mocker.Mock()
-        mock_response.choices = [mocker.Mock(message=mocker.Mock(content="Translated text"))]
-        mock_client.chat.completions.create.return_value = mock_response
-        
-        # Configure the manager
-        api_manager._providers._clients[APIProvider.OPENAI] = mock_client
-        mock_config_service.get_setting.side_effect = lambda key: {
-            "api_provider": "openai",
-            "api_timeout": 30,
-        }.get(key)
-        
-        # Create a translation request
-        messages = [
-            {"role": "system", "content": "You are a translator"},
-            {"role": "user", "content": "Translate to English: Привет мир"}
-        ]
-        
-        # Call translation request
-        api_manager.make_translation_request(messages, "gpt-5.4-mini")
-        
-        # Verify adapter was called with max_completion_tokens
-        assert mock_client.chat.completions.create.called
-        call_args = mock_client.chat.completions.create.call_args
-
-        assert 'temperature' not in call_args.kwargs
-        assert call_args.kwargs.get('max_completion_tokens') == 128000
 
     def test_translation_request_omits_unconfigured_reasoning_effort(
         self, api_manager, mock_config_service, mocker
@@ -146,37 +66,6 @@ class TestTranslationRequestTokenIntegration:
 
         kwargs = mock_client.chat.completions.create.call_args.kwargs
         assert kwargs["reasoning_effort"] == "high"
-
-    def test_translation_request_with_large_text_uses_model_output_cap(self, api_manager, mock_config_service, mocker):
-        """Test that a large translation request still uses the model-based output cap."""
-        # Setup mock client
-        mock_client = mocker.Mock()
-        
-        # Mock the chat.completions.create method
-        mock_response = mocker.Mock()
-        mock_response.choices = [mocker.Mock(message=mocker.Mock(content="Translation result"))]
-        mock_client.chat.completions.create.return_value = mock_response
-        
-        # Configure the manager
-        api_manager._providers._clients[APIProvider.OPENAI] = mock_client
-        mock_config_service.get_setting.side_effect = lambda key: {
-            "api_provider": "openai",
-            "api_timeout": 30,
-        }.get(key)
-        
-        # Create a large Cyrillic text
-        large_cyrillic = "Переведи это: " * 5000  # ~50K chars
-        
-        messages = [
-            {"role": "user", "content": large_cyrillic}
-        ]
-        
-        # Call translation request
-        api_manager.make_translation_request(messages, "gpt-5.4-mini")
-        
-        # Verify max_completion_tokens is within model limits
-        call_args = mock_client.chat.completions.create.call_args
-        assert call_args.kwargs.get('max_completion_tokens') == 128000
 
 
 class TestAPIManagerHelperMethods:

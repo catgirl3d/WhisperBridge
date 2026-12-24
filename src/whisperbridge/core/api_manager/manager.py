@@ -17,7 +17,6 @@ from tenacity import (
     wait_exponential,
 )
 
-from ..model_limits import get_model_max_completion_tokens
 from ...services.config_service import ConfigService
 from .errors import IncompleteAnswer, classify_error, is_retryable, requires_initialization
 from .models import ModelManager
@@ -145,14 +144,6 @@ class APIManager:
             raise ValueError(missing_message)
         return model
 
-    def _build_llm_params(self, model: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Build common parameters for an LLM chat-completion request."""
-        return {
-            "model": model,
-            "messages": messages,
-            "max_completion_tokens": get_model_max_completion_tokens(model),
-        }
-
     @requires_initialization
     @retry(
         stop=stop_after_attempt(3),
@@ -219,7 +210,7 @@ class APIManager:
         model = self._resolve_model(
             model_hint, missing_message="No translation model is selected. Choose one in the settings."
         )
-        api_params = self._build_llm_params(model, messages)
+        api_params: Dict[str, Any] = {"model": model, "messages": messages}
 
         # Reasoning effort is intentionally limited to text translation;
         # vision/OCR requests use make_vision_request and do not inherit it.
@@ -252,7 +243,7 @@ class APIManager:
         model = self._resolve_model(
             model_hint, missing_message="No vision model is selected. Choose one in the settings."
         )
-        return self.make_request_sync(selected_provider, **self._build_llm_params(model, messages))
+        return self.make_request_sync(selected_provider, model=model, messages=messages)
 
     def extract_text_from_response(self, response: Any) -> str:
         """Text of the answer, "" if there is none. All providers answer in the OpenAI format.

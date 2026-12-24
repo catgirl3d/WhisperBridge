@@ -30,10 +30,7 @@ class TestAPIManagerIntegration:
 
         call_args = mock_openai_client.chat.completions.create.call_args
         assert call_args is not None
-        assert call_args.kwargs["model"] == "gpt-5.4-mini"
-        assert call_args.kwargs["messages"] == messages
-        assert "temperature" not in call_args.kwargs
-        assert "max_completion_tokens" in call_args.kwargs
+        assert call_args.kwargs == {"model": "gpt-5.4-mini", "messages": messages}
 
     def test_full_translation_flow_google(self, api_manager, config_google, mock_google_client):
         """Test full cycle for Google: init -> request -> extraction."""
@@ -51,10 +48,7 @@ class TestAPIManagerIntegration:
 
         call_args = mock_google_client.chat.completions.create.call_args
         assert call_args is not None
-        assert call_args.kwargs["model"] == "gemini-2.5-flash"
-        assert call_args.kwargs["messages"] == messages
-        assert "temperature" not in call_args.kwargs
-        assert "max_completion_tokens" in call_args.kwargs
+        assert call_args.kwargs == {"model": "gemini-2.5-flash", "messages": messages}
 
     def test_full_translation_flow_deepl(self, api_manager, config_deepl, mock_deepl_client):
         """Test full cycle for DeepL with plan and params validation."""

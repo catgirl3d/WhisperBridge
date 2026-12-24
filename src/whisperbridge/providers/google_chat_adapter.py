@@ -46,16 +46,14 @@ class GoogleChatClientAdapter:
         self,
         model: str,
         messages: List[Dict[str, Any]],
-        max_completion_tokens: int = 256,
-        **kwargs: Any,
     ) -> Any:
         # Detect if this is a multimodal request
         is_multimodal = self._is_multimodal_request(messages)
         
         if is_multimodal:
-            return self._create_multimodal(model, messages, max_completion_tokens, **kwargs)
+            return self._create_multimodal(model, messages)
         else:
-            return self._create_text_only(model, messages, max_completion_tokens, **kwargs)
+            return self._create_text_only(model, messages)
 
     def _is_multimodal_request(self, messages: List[Dict[str, Any]]) -> bool:
         """Check if messages contain image content."""
@@ -71,8 +69,6 @@ class GoogleChatClientAdapter:
         self,
         model: str,
         messages: List[Dict[str, Any]],
-        max_completion_tokens: int = 256,
-        **kwargs: Any,
     ) -> Any:
         """Handle text-only chat completion requests."""
         # Extract system instruction for native SDK support
@@ -93,7 +89,6 @@ class GoogleChatClientAdapter:
 
         # Configure generation parameters
         config = self._types.GenerateContentConfig(
-            max_output_tokens=int(max_completion_tokens or 256),
             system_instruction=system_instruction,
         )
 
@@ -114,8 +109,6 @@ class GoogleChatClientAdapter:
         self,
         model: str,
         messages: List[Dict[str, Any]],
-        max_completion_tokens: int = 256,
-        **kwargs: Any,
     ) -> Any:
         """Handle multimodal (text + image) completion requests."""
         # Parse messages to extract system instruction, text, and image data
@@ -154,7 +147,6 @@ class GoogleChatClientAdapter:
 
         # Configure generation parameters
         config = self._types.GenerateContentConfig(
-            max_output_tokens=int(max_completion_tokens or 256),
             system_instruction=system_instruction,
         )
 

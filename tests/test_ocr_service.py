@@ -89,6 +89,17 @@ def test_google_gets_the_vision_model_from_the_settings(provider):
     assert "/models/gemini-own-vision:generateContent" in provider.requests[0].url
 
 
+@pytest.mark.parametrize("name", ["openai", "google"])
+def test_length_of_the_answer_is_left_to_the_model(provider, name):
+    """A limit counts the reasoning too: with ours, answers of new models came back cut."""
+    config_service.update_settings({"api_provider": name, "google_api_key": "AQ." + "a" * 50})
+    get_api_manager().reinitialize()
+
+    assert recognize(screenshot()) == ("giraffe text", None)
+
+    assert '"max' not in provider.requests[0].body
+
+
 @pytest.mark.parametrize("answer, expected", [
     ("  two\nlines \n", "two\nlines"),
     ('"quoted"', '"quoted"'),

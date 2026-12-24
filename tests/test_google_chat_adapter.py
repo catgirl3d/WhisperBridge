@@ -49,8 +49,7 @@ class TestTextOnlyRequests:
         # Action
         response = fake_google_client.chat.completions.create(
             model="gemini-2.0-flash",
-            messages=messages,
-            max_completion_tokens=256
+            messages=messages
         )
         
         # Assertions
@@ -66,8 +65,7 @@ class TestTextOnlyRequests:
         # Action
         fake_google_client.chat.completions.create(
             model="gemini-3-flash",
-            messages=messages,
-            max_completion_tokens=256
+            messages=messages
         )
         
         # Assertions
@@ -152,8 +150,7 @@ class TestMultimodalRequests:
         # Action
         response = fake_google_client.chat.completions.create(
             model="gemini-2.0-flash-exp",
-            messages=messages,
-            max_completion_tokens=256
+            messages=messages
         )
         
         # Assertions
@@ -196,8 +193,7 @@ class TestMultimodalRequests:
         # Action
         response = fake_google_client.chat.completions.create(
             model="gemini-2.0-flash-exp",
-            messages=messages,
-            max_completion_tokens=256
+            messages=messages
         )
         
         # Assertions
@@ -243,8 +239,7 @@ class TestMultimodalRequests:
         # Action
         response = fake_google_client.chat.completions.create(
             model="gemini-3-flash",
-            messages=messages,
-            max_completion_tokens=256
+            messages=messages
         )
         
         # Assertions

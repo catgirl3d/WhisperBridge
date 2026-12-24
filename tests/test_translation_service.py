@@ -103,6 +103,17 @@ def test_google_gets_the_model_from_the_settings(provider):
     assert "/models/gemini-own-model:generateContent" in provider.requests[0].url
 
 
+@pytest.mark.parametrize("name", ["openai", "google"])
+def test_length_of_the_answer_is_left_to_the_model(provider, name):
+    """A limit counts the reasoning too: with ours, answers of new models came back cut."""
+    config_service.update_settings({"api_provider": name, "google_api_key": "AQ." + "a" * 50})
+    get_api_manager().reinitialize()
+
+    assert translate(ENGLISH).error is None
+
+    assert '"max' not in provider.requests[0].body
+
+
 @pytest.mark.parametrize("text, source, target, form", [
     (ENGLISH, "auto", "de", {"text": [ENGLISH], "source_lang": ["EN"], "target_lang": ["DE"]}),
     (UKRAINIAN, "auto", "en", {"text": [UKRAINIAN], "source_lang": ["UK"], "target_lang": ["EN"]}),
