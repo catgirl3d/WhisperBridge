@@ -8,6 +8,7 @@ Note: Python path is configured via pyproject.toml's pythonpath setting.
 import functools
 import json
 import logging
+import os
 import socket
 import ssl
 import tempfile
@@ -23,6 +24,9 @@ from keyring.errors import PasswordDeleteError
 from loguru import logger
 
 from whisperbridge.core import config
+
+# Windows of the tests must not appear on the desktop, where they take the focus and get what the developer is typing
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 # Code running between tests (e.g. a timer of a closing window) must not reach the real profile either, so defaults are set for the whole process.
 keyring.set_keyring(null.Keyring())
