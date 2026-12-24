@@ -79,11 +79,7 @@ class APIManager:
             True if reinitialization succeeded, False otherwise.
         """
         logger.info("Reinitializing API manager with updated settings")
-        with self._lock:
-            self._providers.clear()
-            self._model_manager.clear_cached_models()
-            self._is_initialized = False
-
+        self.shutdown()
         return self.initialize()
 
     def _finalize_initialization(self) -> None:
