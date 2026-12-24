@@ -36,6 +36,9 @@ class ProviderRegistry:
         if not api_key:
             logger.info(f"{provider.label} API key is not set")
             return
+        if not provider.accepts_key(api_key):
+            logger.error(f"Invalid {provider.label} API key format")
+            return
         try:
             self._clients[provider] = create_client(
                 provider,

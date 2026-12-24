@@ -72,7 +72,7 @@ class TestAPIManagerIntegration:
 
         mock_deepl_client.patch.assert_called_once()
         deepl_kwargs = mock_deepl_client.patch.call_args.kwargs
-        assert deepl_kwargs["api_key"] == "deepl-test-key"
+        assert deepl_kwargs["api_key"] == "12345678-1234-1234-1234-123456789012:fx"
         assert deepl_kwargs["timeout"] == 30
         assert deepl_kwargs["plan"] == "pro"
 

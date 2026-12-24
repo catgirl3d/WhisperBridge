@@ -59,7 +59,7 @@ class TestInitialization:
         mock_config_service.get_setting.side_effect = lambda key: {
             "openai_api_key": "sk-test123",
             "google_api_key": "AIzatest123",
-            "deepl_api_key": "deepl-test-key",
+            "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
             "deepl_plan": "free",
             "api_provider": "openai",
             "api_timeout": 30,

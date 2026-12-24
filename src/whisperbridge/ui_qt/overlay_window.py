@@ -126,6 +126,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         key = getattr(settings, f"{provider.value}_api_key")
         if not key:
             return False, f"{provider.label} API key is not configured"
+        if not provider.accepts_key(key):
+            return False, f"{provider.label} API key format is invalid"
         return True, ""
 
     def _update_api_state_and_ui(self) -> None:

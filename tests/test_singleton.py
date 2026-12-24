@@ -19,13 +19,10 @@ from whisperbridge.core.api_manager import get_api_manager, init_api_manager
 
 
 @pytest.fixture
-def reset_singleton(mocker):
+def reset_singleton():
     """Fixture to reset the singleton state before and after each test."""
     # Store original state
     orig_api_manager = api_manager_mod._api_manager
-    
-    # Mock config_service dependency
-    mocker.patch("whisperbridge.services.config_service.config_service", mocker.Mock())
     
     # Reset
     api_manager_mod._api_manager = None

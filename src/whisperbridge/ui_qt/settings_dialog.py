@@ -514,6 +514,8 @@ class SettingsDialog(QDialog, SettingsObserver):
             self._model_form.setRowVisible(self.model_status_label, False)
         elif not api_key:
             self._show_model_list([], "No API key configured")
+        elif not APIProvider(provider).accepts_key(api_key):
+            self._show_model_list([], "Invalid API key format")
         else:
             self._show_model_list([], "Loading models...")
             temp_key = api_key if api_key != config_service.get_setting(f"{provider}_api_key") else None
@@ -592,6 +594,15 @@ class SettingsDialog(QDialog, SettingsObserver):
 
         if not api_key:
             QMessageBox.warning(self, "Validation Error", "Please enter an API key.")
+            return
+
+        catalog_entry = APIProvider(provider)
+        if not catalog_entry.accepts_key(api_key):
+            QMessageBox.warning(
+                self,
+                "Validation Error",
+                f"Invalid API key format. {catalog_entry.label} API keys {catalog_entry.key_look}.",
+            )
             return
 
         self.test_api_button.setEnabled(False)

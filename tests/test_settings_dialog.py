@@ -529,16 +529,21 @@ def test_google_model_list_does_not_reach_the_openai_vision_combo(open_dialog, w
     assert items(dialog.openai_vision_model_combo) == ["gpt-a"]
 
 
-def test_cleared_key_is_explained_and_requests_nothing(open_dialog, workers, qtbot):
+@pytest.mark.parametrize("typed, expected", [
+    ("", "No API key configured"),
+    (KEYS["google"], "Invalid API key format"),
+])
+def test_unusable_key_is_explained_and_requests_nothing(open_dialog, workers, qtbot, typed, expected):
     store_keys("openai")
     dialog = open_dialog()
     workers.answer_models(["gpt-a"])
 
     type_key(dialog, "openai", "x")
     qtbot.keyClick(dialog.api_key_edits["openai"], Qt.Key.Key_Backspace)
+    QTest.keyClicks(dialog.api_key_edits["openai"], typed)
     qtbot.wait(700)
 
-    assert model_status(dialog) == "No API key configured"
+    assert model_status(dialog) == expected
     assert items(dialog.model_combo) == []
     assert len(workers.of(ModelListWorker)) == 1
 
@@ -600,28 +605,22 @@ def test_api_test_uses_the_deepl_plan_of_the_form(open_dialog, workers):
     assert (worker.provider, worker.api_key, worker.deepl_plan) == ("deepl", KEYS["deepl"], "pro")
 
 
-def test_api_test_without_a_key_says_so(open_dialog, workers, messages):
+@pytest.mark.parametrize("provider, typed, reason", [
+    ("openai", "", "Please enter an API key."),
+    ("openai", KEYS["google"], "OpenAI API keys begin with 'sk-'."),
+    ("google", KEYS["openai"], "Google API keys begin with 'AQ.' or 'AIza'."),
+    ("deepl", KEYS["google"], "DeepL API keys look like "),
+])
+def test_api_test_without_a_usable_key_says_why(open_dialog, workers, messages, provider, typed, reason):
+    store(api_provider=provider)
     dialog = open_dialog()
-    dialog.api_key_edits["openai"].setText("")
+    dialog.api_key_edits[provider].setText(typed)
 
     dialog.test_api_button.click()
 
     assert workers.of(ApiTestWorker) == []
-    assert "Please enter an API key." in messages["warning"].call_args.args[2]
+    assert reason in messages["warning"].call_args.args[2]
     assert dialog.test_api_button.isEnabled()
-
-
-@pytest.mark.parametrize("key", ["AQ." + "z" * 50, "looks-like-no-key"])
-def test_key_of_any_look_is_tried(open_dialog, workers, messages, key):
-    store(api_provider="google")
-    dialog = open_dialog()
-    dialog.api_key_edits["google"].setText(key)
-
-    dialog.test_api_button.click()
-
-    [(worker, _)] = workers.of(ApiTestWorker)
-    assert (worker.provider, worker.api_key) == ("google", key)
-    assert not any(box.called for box in messages.values())
 
 
 @pytest.mark.parametrize("success, box", [(True, "information"), (False, "warning")])

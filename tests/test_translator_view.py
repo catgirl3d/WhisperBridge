@@ -174,12 +174,19 @@ def test_language_choice_returns_to_the_saved_one_when_saving_fails(overlay, moc
     assert _languages(overlay) == ("en", "ru")
 
 
-def test_opened_overlay_says_what_is_wrong_with_the_api_key(overlay):
-    config_service.update_settings({"api_provider": "openai", "openai_api_key": None})
+@pytest.mark.parametrize(
+    ("provider", "key", "message"),
+    [
+        ("openai", None, "OpenAI API key is not configured"),
+        ("deepl", "AQ." + "a" * 50, "DeepL API key format is invalid"),
+    ],
+)
+def test_opened_overlay_says_what_is_wrong_with_the_api_key(overlay, provider, key, message):
+    config_service.update_settings({"api_provider": provider, f"{provider}_api_key": key})
 
     overlay.show_overlay()
 
-    assert overlay.view.status_label.text() == "OpenAI API key is not configured"
+    assert overlay.view.status_label.text() == message
     assert overlay.view.translate_btn.property("logically_disabled") is True
 
     config_service.update_settings({"api_provider": "google", "google_api_key": "AQ." + "a" * 50})

@@ -142,7 +142,7 @@ class TestDeepLPlanParameter:
         """Test that DeepL plan parameter is passed correctly."""
         # Arrange
         mock_config_service.get_setting.side_effect = lambda key: {
-            "deepl_api_key": "deepl-test-key",
+            "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
             "deepl_plan": "pro",
             "api_timeout": 30,
         }.get(key)
@@ -173,7 +173,7 @@ class TestSimultaneousInitialization:
         mock_config_service.get_setting.side_effect = lambda key: {
             "openai_api_key": "sk-test123",
             "google_api_key": "AIzatest123",
-            "deepl_api_key": "deepl-test-key",
+            "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
             "deepl_plan": "free",
             "api_timeout": 30,
         }.get(key)
@@ -243,3 +243,34 @@ def test_client_that_cannot_be_created_does_not_stop_the_others(mocker):
 
     assert not registry.is_provider_available(APIProvider.OPENAI)
     assert registry.is_provider_available(APIProvider.DEEPL)
+
+
+KEY_LOOKS = {
+    APIProvider.OPENAI: ["sk-" + "a" * 48, "sk-proj-" + "a" * 156, "sk-svcacct-" + "a" * 156],
+    APIProvider.GOOGLE: ["AQ." + "a" * 50, "AIza" + "a" * 35],
+    APIProvider.DEEPL: ["12345678-1234-1234-1234-123456789abc", "12345678-1234-1234-1234-123456789abc:fx"],
+}
+
+
+@pytest.mark.parametrize("owner, key", [(owner, key) for owner, keys in KEY_LOOKS.items() for key in keys])
+def test_key_in_all_fields_is_used_only_by_its_own_provider(mocker, owner, key):
+    create_client = mocker.patch("whisperbridge.core.api_manager.providers.create_client")
+    config_service.update_settings({f"{provider.value}_api_key": key for provider in APIProvider})
+    create_client.reset_mock()  # update_settings already reinitializes the app's manager with these keys
+
+    ProviderRegistry(config_service).initialize_all()
+
+    assert [call.args for call in create_client.call_args_list] == [(owner, key)]
+
+
+@pytest.mark.parametrize("key", ["AQx" + "a" * 50, "my sk-key", "12345678-1234", "a" * 40])
+def test_text_that_is_no_key_is_used_by_nobody(mocker, loguru_caplog, key):
+    create_client = mocker.patch("whisperbridge.core.api_manager.providers.create_client")
+    config_service.update_settings({f"{provider.value}_api_key": key for provider in APIProvider})
+
+    ProviderRegistry(config_service).initialize_all()
+
+    create_client.assert_not_called()
+    logged = [record.getMessage() for record in loguru_caplog.records]
+    assert [f"Invalid {provider.label} API key format" in logged for provider in APIProvider] == [True] * 3
+    assert key not in " ".join(logged)

@@ -294,7 +294,7 @@ def config_google(mock_config_service):
 def config_deepl(mock_config_service):
     """Configure mock config service for DeepL provider."""
     mock_config_service.get_setting.side_effect = lambda key: {
-        "deepl_api_key": "deepl-test-key",
+        "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
         "deepl_plan": "pro",
         "api_provider": "deepl",
         "api_timeout": 30,
