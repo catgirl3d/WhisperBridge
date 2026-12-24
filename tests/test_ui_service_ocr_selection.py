@@ -51,6 +51,20 @@ def test_selection_is_cut_out_of_the_still_picture(ui, capture, qtbot):
     assert image.getcolors() == [(300 * 80, (0, 0, 255))]
 
 
+def test_hotkey_pressed_again_does_not_disturb_the_open_selection(ui, capture, qtbot):
+    ui.activate_ocr()
+    qtbot.mousePress(ui.selection_overlay, Qt.MouseButton.LeftButton, pos=BLUE.topLeft())
+
+    ui.activate_ocr()
+
+    qtbot.mouseRelease(ui.selection_overlay, Qt.MouseButton.LeftButton, pos=BLUE.bottomRight())
+    capture.assert_called_once_with(DESKTOP)
+    assert _recognized_image(ui).size == (300, 80)
+
+    ui.activate_ocr()
+    assert capture.call_count == 2
+
+
 def test_failed_capture_is_reported_and_nothing_is_recognized(ui, capture):
     capture.return_value = None
 

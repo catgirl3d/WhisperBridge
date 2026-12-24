@@ -7,6 +7,7 @@ What users notice, newest version first. The section of a version becomes the de
 - Google: added a reasoning effort setting for Gemini 3 and newer. `low` is still the default, and `medium` and `high` think longer about difficult texts.
 - The translator window keeps its text and translation when you close it and open it again.
 - The button that swaps languages is off while the source is "Auto". It used to set the same language twice.
+- Pressing the OCR hotkey again while you select an area no longer starts over with a darkened picture.
 
 ## v1.2.8 — 2026-12-24
 

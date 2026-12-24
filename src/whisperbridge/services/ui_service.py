@@ -112,6 +112,8 @@ class UIService:
     @ui_action
     def activate_ocr(self):
         """Let the user select an area on a still picture of the desktop: menus and tooltips would vanish from the live one."""
+        if self.selection_overlay.isVisible():
+            return  # the hotkey was pressed again: the new picture would show the dark selection window
         if not BUILD_OCR_ENABLED:
             get_notification_service().error("OCR is not available in this build.")
             return
