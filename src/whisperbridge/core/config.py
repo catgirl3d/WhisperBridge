@@ -105,41 +105,28 @@ def _is_openai_model_allowed_for_selection(model_id: str) -> bool:
 GOOGLE_MODEL_EXCLUDE_DEFAULT: List[str] = [
     "embedding",
     "robotics",
-    "robotics-er",
-    "robotics-er-1.5-preview",
-    "gemini-exp-1206",
     "gemini-3-pro-image-preview",
-    "gemini-2.5-flash-preview-09-2025",
     "audio",
     "tts",
     "001",
     "exp",
     "computer-use",
     "preview-",
-    
 ]
 
+# Only words that can follow a current version: older families are dropped by OPENAI_MODEL_POLICY,
+# and names of other kinds ("whisper-1", "gpt-image-2") have no version after "gpt-"
 OPENAI_MODEL_EXCLUDE_DEFAULT: List[str] = [
     "audio",
     "tts",
     "realtime",
     "image",
-    "dall-e",
-    "whisper",
-    "embedding",
-    "moderation",
     "codex",
-    "gpt-3",
     "-transcribe",
     "-search",
-    "gpt-4-turbo",
-    "gpt-4.1",
     "preview",
-    "2024",
-    "-0613",
     "-pro",
-    "-2025",
-    "-2026",
+    "-202",  # dated copies: "gpt-5.5-2026-04-23"
     "-latest",
 ]
 
