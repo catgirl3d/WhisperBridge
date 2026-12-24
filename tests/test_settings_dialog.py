@@ -94,6 +94,22 @@ def current_tab(dialog):
     return dialog.tab_widget.tabText(dialog.tab_widget.currentIndex())
 
 
+def model_fields(dialog):
+    """The four model fields, by the setting each one edits."""
+    return {
+        **{f"{provider}_model": combo for provider, combo in dialog.model_combos.items()},
+        **{f"{provider}_vision_model": combo for provider, combo in dialog.vision_model_combos.items()},
+    }
+
+
+def field_items(dialog):
+    return {key: items(combo) for key, combo in model_fields(dialog).items()}
+
+
+def field_texts(dialog):
+    return {key: combo.currentText() for key, combo in model_fields(dialog).items()}
+
+
 def visible_labels(dialog):
     return {label.text() for label in dialog.findChildren(QLabel) if label.isVisible()}
 
@@ -196,25 +212,13 @@ def test_only_the_controls_of_the_provider_are_shown(open_dialog, provider, key_
     assert {edit.echoMode() for edit in dialog.api_key_edits.values()} == {QLineEdit.EchoMode.Password}
     assert key_label in visible_labels(dialog)
     assert visible_labels(dialog) & provider_rows == rows
-    assert dialog.model_combo.isVisible() == ("Model:" in rows)
+    assert {key for key, combo in model_fields(dialog).items() if combo.isVisible()} == (
+        set() if provider == "deepl" else {f"{provider}_model", f"{provider}_vision_model"}
+    )
     assert dialog.openai_reasoning_effort_combo.isVisible() == (provider == "openai")
     assert dialog.google_reasoning_effort_combo.isVisible() == (provider == "google")
-    assert dialog.openai_vision_model_combo.isVisible() == ("OpenAI Vision Model:" in rows)
-    assert dialog.google_vision_model_edit.isVisible() == ("Google Vision Model:" in rows)
     assert dialog.deepl_plan_combo.isVisible() == ("DeepL Plan:" in rows)
     assert (model_status(dialog) is None) == (provider == "deepl")  # no key is stored
-
-
-@pytest.mark.parametrize(
-    "provider, field", [("openai", "openai_vision_model_combo"), ("google", "google_vision_model_edit")]
-)
-def test_vision_model_field_is_enabled_only_with_an_api_key(open_dialog, qtbot, provider, field):
-    store(api_provider=provider)
-    dialog = open_dialog()
-    assert not getattr(dialog, field).isEnabled()
-
-    type_key(dialog, provider, KEYS[provider])
-    qtbot.waitUntil(getattr(dialog, field).isEnabled, timeout=3000)
 
 
 def test_hint_button_shows_the_detailed_help(open_dialog, mocker):
@@ -258,6 +262,11 @@ def combo_text(name):
     return (lambda d: getattr(d, name).currentText()), (lambda d, value: getattr(d, name).setCurrentText(value))
 
 
+def model_field(key):
+    read = lambda d: model_fields(d)[key].currentText()
+    return read, (lambda d, value: model_fields(d)[key].setCurrentText(value))
+
+
 def spin(name):
     return (lambda d: getattr(d, name).value()), (lambda d, value: getattr(d, name).setValue(value))
 
@@ -295,10 +304,16 @@ FORM = [
     ("auto_swap_en_ru", True, False, check("ocr_auto_swap_checkbox"), {}),
     ("system_prompt", "stored prompt", "new prompt", text_area("system_prompt_edit"), {}),
     ("ocr_llm_prompt", "stored OCR prompt", "new OCR prompt", text_area("ocr_llm_prompt_edit"), {}),
-    ("openai_model", "stored-model", "new-model", combo_text("model_combo"), {}),
-    ("google_model", "stored-gemini", "new-gemini", combo_text("model_combo"), {"api_provider": "google"}),
-    ("openai_vision_model", "stored-vision", "new-vision", combo_text("openai_vision_model_combo"), {}),
-    ("google_vision_model", "stored-g-vision", "new-g-vision", line("google_vision_model_edit"), {"api_provider": "google"}),
+    ("openai_model", "stored-model", "new-model", model_field("openai_model"), {}),
+    ("google_model", "stored-gemini", "new-gemini", model_field("google_model"), {"api_provider": "google"}),
+    ("openai_vision_model", "stored-vision", "new-vision", model_field("openai_vision_model"), {}),
+    (
+        "google_vision_model",
+        "stored-g-vision",
+        "new-g-vision",
+        model_field("google_vision_model"),
+        {"api_provider": "google"},
+    ),
     ("translate_hotkey", "ctrl+alt+1", "ctrl+alt+2", line("translate_hotkey_edit"), {}),
     ("quick_translate_hotkey", "ctrl+alt+3", "ctrl+alt+4", line("quick_translate_hotkey_edit"), {}),
     ("copy_translate_hotkey", "ctrl+alt+5", "ctrl+alt+6", line("copy_translate_hotkey_edit"), {}),
@@ -350,8 +365,8 @@ def test_untouched_form_saves_nothing(open_dialog, workers):
 
     assert not dialog.isVisible()
     assert config_service.get_settings() is settings  # saving would have replaced the object
-    assert dialog.model_combo.currentText().strip() == "my-model"
-    assert dialog.openai_vision_model_combo.currentText().strip() == "my-vision"
+    assert dialog.model_combos["openai"].currentText().strip() == "my-model"
+    assert dialog.vision_model_combos["openai"].currentText().strip() == "my-vision"
 
 
 def test_a_setting_changed_elsewhere_survives_saving_another_one(open_dialog):
@@ -365,36 +380,114 @@ def test_a_setting_changed_elsewhere_survives_saving_another_one(open_dialog):
     assert saved().api_timeout == 45
 
 
-def test_typed_model_is_saved_for_the_current_provider_only(open_dialog):
+TYPED_MODELS = {
+    "openai_model": "typed-openai",
+    "openai_vision_model": "typed-openai-vision",
+    "google_model": "typed-google",
+    "google_vision_model": "typed-google-vision",
+}
+
+
+def type_models_of_both_providers(dialog):
+    """Type into the fields of each provider while it is the chosen one."""
+    for provider in ("openai", "google"):
+        choose(dialog.api_provider_combo, provider)
+        dialog.model_combos[provider].setEditText(TYPED_MODELS[f"{provider}_model"])
+        dialog.vision_model_combos[provider].setEditText(TYPED_MODELS[f"{provider}_vision_model"])
+
+
+@pytest.mark.parametrize("other", ["openai", "google", "deepl"])
+def test_typed_models_survive_looking_at_another_provider(open_dialog, other):
     dialog = open_dialog()
-    dialog.model_combo.setEditText("typed-for-openai")
+    type_models_of_both_providers(dialog)
+
+    choose(dialog.api_provider_combo, other)
+    choose(dialog.api_provider_combo, "openai")
     choose(dialog.api_provider_combo, "google")
-    dialog.model_combo.setEditText("typed-for-google")
+
+    assert field_texts(dialog) == TYPED_MODELS
+
+
+def test_typed_models_survive_a_provider_change_made_elsewhere(open_dialog):
+    dialog = open_dialog()
+    type_models_of_both_providers(dialog)
+
+    store(api_provider="google")
+    store(api_provider="openai")
+
+    assert field_texts(dialog) == TYPED_MODELS
+
+
+def test_save_writes_the_typed_models_of_both_providers(open_dialog):
+    dialog = open_dialog()
+    type_models_of_both_providers(dialog)
+    choose(dialog.api_provider_combo, "deepl")
 
     dialog.save_button.click()
 
-    assert saved().google_model == "typed-for-google"
-    assert saved().openai_model == Settings().openai_model
+    assert {key: getattr(saved(), key) for key in TYPED_MODELS} == TYPED_MODELS
+
+
+def test_cancel_and_open_forgets_the_typed_models_of_both_providers(open_dialog):
+    dialog = open_dialog()
+    before = field_texts(dialog)
+    type_models_of_both_providers(dialog)
+    dialog.cancel_button.click()
+
+    open_dialog()
+
+    assert field_texts(dialog) == before == {key: getattr(saved(), key) for key in before}
 
 
 def test_typed_text_is_saved_without_surrounding_spaces(open_dialog):
     dialog = open_dialog()
     dialog.system_prompt_edit.setPlainText("  typed prompt \n")
-    dialog.model_combo.setEditText("  typed-model ")
+    dialog.model_combos["openai"].setEditText("  typed-model ")
 
     dialog.save_button.click()
 
     assert (saved().system_prompt, saved().openai_model) == ("typed prompt", "typed-model")
 
 
-def test_emptied_model_field_is_not_saved(open_dialog):
-    store(openai_model="stored-model")
+@pytest.mark.parametrize("emptied", ["", "   "], ids=["empty", "spaces"])
+@pytest.mark.parametrize("key, warning", [
+    ("openai_model", "Choose a model for OpenAI."),
+    ("openai_vision_model", "Choose a vision model for OpenAI."),
+    ("google_model", "Choose a model for Google."),
+    ("google_vision_model", "Choose a vision model for Google."),
+])
+def test_emptied_model_field_stops_saving_until_a_model_is_chosen(open_dialog, messages, key, warning, emptied):
+    provider = key.split("_")[0]
+    store(api_provider=provider)
     dialog = open_dialog()
+    before = saved().model_dump()
+    dialog.api_timeout_spin.setValue(45)
+    model_fields(dialog)[key].setEditText(emptied)
+    choose(dialog.api_provider_combo, "deepl")  # the warning has to name a provider that is not shown
 
-    dialog.model_combo.setEditText("")
     dialog.save_button.click()
 
-    assert saved().openai_model == "stored-model"
+    assert dialog.isVisible()
+    assert saved().model_dump() == before
+    messages["warning"].assert_called_once_with(dialog, "Validation Error", warning)
+
+    model_fields(dialog)[key].setEditText("chosen-model")
+    dialog.save_button.click()
+
+    assert not dialog.isVisible()
+    assert saved().model_dump() == {**before, key: "chosen-model", "api_provider": "deepl", "api_timeout": 45}
+
+
+def test_a_model_saved_empty_earlier_does_not_stop_another_change(open_dialog, messages):
+    store(openai_model="", openai_vision_model="", google_model="", google_vision_model="")
+    dialog = open_dialog()
+
+    dialog.api_timeout_spin.setValue(45)
+    dialog.save_button.click()
+
+    assert not dialog.isVisible()
+    assert saved().api_timeout == 45
+    messages["warning"].assert_not_called()
 
 
 def test_failed_save_keeps_the_dialog_open_with_its_edits(open_dialog, messages, mocker):
@@ -440,7 +533,8 @@ def test_delete_button_removes_the_key_only_when_confirmed(
 
     assert ("openai_api_key" in isolated_user_data) == stored
     assert dialog.api_key_edits["openai"].text() == (KEYS["openai"] if stored else "")
-    assert items(dialog.model_combo) == (["gpt-a"] if stored else [])
+    assert items(dialog.model_combos["openai"]) == (["gpt-a"] if stored else [])
+    assert items(dialog.vision_model_combos["openai"]) == (["gpt-a"] if stored else [])
     assert model_status(dialog) == (None if stored else "No API key configured")
     assert messages["information"].call_count == (0 if stored else 1)
 
@@ -479,10 +573,10 @@ def test_outdated_model_list_is_ignored(open_dialog, workers):
     choose(dialog.api_provider_combo, "google")
 
     workers.answer_models(["gpt-outdated"], number=0)
-    assert items(dialog.model_combo) == []
+    assert not any(field_items(dialog).values())
 
     workers.answer_models(["gemini-current"], number=1)
-    assert items(dialog.model_combo) == ["gemini-current"]
+    assert items(dialog.model_combos["google"]) == ["gemini-current"]
 
 
 def test_model_list_arriving_after_the_key_was_deleted_is_ignored(open_dialog, workers, messages):
@@ -493,7 +587,7 @@ def test_model_list_arriving_after_the_key_was_deleted_is_ignored(open_dialog, w
 
     workers.answer_models(["gpt-late"])
 
-    assert items(dialog.model_combo) == []
+    assert not any(field_items(dialog).values())
     assert model_status(dialog) == "No API key configured"
 
 
@@ -508,21 +602,24 @@ def test_failed_model_list_arriving_after_switching_to_deepl_is_ignored(open_dia
 
 
 @pytest.mark.parametrize("picked", ["model-b", "not-in-the-list"])
-def test_arriving_model_list_keeps_the_text_of_both_combos(open_dialog, workers, picked):
-    store_keys("openai")
+@pytest.mark.parametrize("provider", ["openai", "google"])
+def test_arriving_model_list_keeps_the_text_of_both_combos(open_dialog, workers, provider, picked):
+    store_keys(provider)
+    store(api_provider=provider)
     dialog = open_dialog()
-    dialog.model_combo.setEditText(picked)
-    dialog.openai_vision_model_combo.setEditText("unsaved-vision")
+    model, vision = dialog.model_combos[provider], dialog.vision_model_combos[provider]
+    model.setEditText(picked)
+    vision.setEditText("unsaved-vision")
 
     workers.answer_models(["model-a", "model-b"])
 
-    for combo, text in ((dialog.model_combo, picked), (dialog.openai_vision_model_combo, "unsaved-vision")):
+    for combo, text in ((model, picked), (vision, "unsaved-vision")):
         assert items(combo) == ["model-a", "model-b"]
         assert combo.currentText() == text
-    assert dialog.model_combo.currentIndex() == dialog.model_combo.findText(picked)
+    assert model.currentIndex() == model.findText(picked)
 
 
-def test_google_model_list_does_not_reach_the_openai_vision_combo(open_dialog, workers):
+def test_a_model_list_fills_only_the_fields_of_its_provider(open_dialog, workers):
     store_keys("openai", "google")
     dialog = open_dialog()
     workers.answer_models(["gpt-a"])
@@ -530,8 +627,12 @@ def test_google_model_list_does_not_reach_the_openai_vision_combo(open_dialog, w
     choose(dialog.api_provider_combo, "google")
     workers.answer_models(["gemini-a"])
 
-    assert items(dialog.model_combo) == ["gemini-a"]
-    assert items(dialog.openai_vision_model_combo) == ["gpt-a"]
+    assert field_items(dialog) == {
+        "openai_model": ["gpt-a"],
+        "openai_vision_model": ["gpt-a"],
+        "google_model": ["gemini-a"],
+        "google_vision_model": ["gemini-a"],
+    }
 
 
 @pytest.mark.parametrize("typed, expected", [
@@ -549,7 +650,8 @@ def test_unusable_key_is_explained_and_requests_nothing(open_dialog, workers, qt
     qtbot.wait(700)
 
     assert model_status(dialog) == expected
-    assert items(dialog.model_combo) == []
+    assert items(dialog.model_combos["openai"]) == []
+    assert items(dialog.vision_model_combos["openai"]) == []
     assert len(workers.of(ModelListWorker)) == 1
 
 
@@ -560,7 +662,7 @@ def test_empty_model_list_is_explained_until_a_list_arrives(open_dialog, workers
 
     workers.answer_models([], "No models available")
     assert model_status(dialog) == "No models available"
-    qtbot.waitUntil(lambda: dialog.model_status_label.x() == dialog.model_combo.x())
+    qtbot.waitUntil(lambda: dialog.model_status_label.x() == dialog.model_combos["openai"].x())
 
     dialog.test_api_button.click()
     workers.of(ApiTestWorker)[0][1](True, "")

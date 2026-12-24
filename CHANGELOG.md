@@ -11,6 +11,9 @@ What users notice, newest version first. The section of a version becomes the de
 - The view settings of the translator apply at once to all its open windows.
 - The languages no longer move aside when you switch the compact view on.
 - "Hide right-side buttons" can be chosen only in the compact view. It never did anything in the full one.
+- Settings: the Google vision model can be chosen from a list, like the OpenAI one.
+- Settings: a model you typed is no longer lost when you look at another provider before saving.
+- Settings: a model field can no longer be saved empty. Recognition used to fail afterwards.
 
 ## v1.2.8 — 2026-12-24
 

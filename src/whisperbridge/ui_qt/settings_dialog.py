@@ -138,11 +138,6 @@ class SettingsDialog(QDialog, SettingsObserver):
             "deepl_plan": (self.deepl_plan_combo.currentText, self.deepl_plan_combo.setCurrentText),
             "auto_swap_en_ru": (self.ocr_auto_swap_checkbox.isChecked, self.ocr_auto_swap_checkbox.setChecked),
             "system_prompt": (self.system_prompt_edit.toPlainText, self.system_prompt_edit.setPlainText),
-            "openai_vision_model": (
-                self.openai_vision_model_combo.currentText,
-                self.openai_vision_model_combo.setCurrentText,
-            ),
-            "google_vision_model": (self.google_vision_model_edit.text, self.google_vision_model_edit.setText),
             "translate_hotkey": (self.translate_hotkey_edit.text, self.translate_hotkey_edit.setText),
             "quick_translate_hotkey": (self.quick_translate_hotkey_edit.text, self.quick_translate_hotkey_edit.setText),
             "copy_translate_hotkey": (self.copy_translate_hotkey_edit.text, self.copy_translate_hotkey_edit.setText),
@@ -164,6 +159,9 @@ class SettingsDialog(QDialog, SettingsObserver):
                 lambda edit=edit: edit.text().strip() or None,
                 lambda value, edit=edit: edit.setText(value or ""),
             )
+        for suffix, combos in (("model", self.model_combos), ("vision_model", self.vision_model_combos)):
+            for provider, combo in combos.items():
+                self._fields[f"{provider}_{suffix}"] = (combo.currentText, combo.setCurrentText)
         self._fields["text_styles"] = (self._collect_text_styles_from_ui, self._populate_styles_table)
 
     def _create_api_tab(self):
@@ -208,8 +206,12 @@ class SettingsDialog(QDialog, SettingsObserver):
         model_group = QGroupBox("Model Settings")
         model_layout = self._model_form = QFormLayout(model_group)
 
-        self.model_combo = QComboBox(editable=True)
-        model_layout.addRow(_hint_label(QLabel("Model:"), "api.model"), self.model_combo)
+        # One model field and one vision model field per LLM provider, only the current ones are shown
+        llm_providers = [provider.value for provider in APIProvider if is_llm_provider(provider.value)]
+        self.model_combos = {provider: QComboBox(editable=True) for provider in llm_providers}
+        self.vision_model_combos = {provider: QComboBox(editable=True) for provider in llm_providers}
+        for combo in self.model_combos.values():
+            model_layout.addRow(_hint_label(QLabel("Model:"), "api.model"), combo)
 
         # Why the model list is empty
         self.model_status_label = QLabel(objectName="statusLabel")
@@ -228,15 +230,10 @@ class SettingsDialog(QDialog, SettingsObserver):
         self.api_timeout_spin = QSpinBox(minimum=API_TIMEOUT_MIN, maximum=API_TIMEOUT_MAX)
         model_layout.addRow(_hint_label(QLabel("Timeout (seconds):"), "api.timeout"), self.api_timeout_spin)
 
-        self.openai_vision_model_combo = QComboBox(editable=True)
-        model_layout.addRow(
-            _hint_label(QLabel("OpenAI Vision Model:"), "api.vision_model_openai"), self.openai_vision_model_combo
-        )
-
-        self.google_vision_model_edit = QLineEdit(placeholderText="e.g., gemini-3.6-flash")
-        model_layout.addRow(
-            _hint_label(QLabel("Google Vision Model:"), "api.vision_model_google"), self.google_vision_model_edit
-        )
+        for provider, combo in self.vision_model_combos.items():
+            label = QLabel(f"{APIProvider(provider).label} Vision Model:")
+            model_layout.addRow(_hint_label(label, f"api.vision_model_{provider}"), combo)
+        self.vision_model_combos["google"].lineEdit().setPlaceholderText("e.g., gemini-3.6-flash")
 
         # DeepL plan selects the free or pro endpoint
         self.deepl_plan_combo = QComboBox()
@@ -495,24 +492,23 @@ class SettingsDialog(QDialog, SettingsObserver):
         self._baseline = {**settings.model_dump(), **self._read_form()}
 
     def _on_provider_changed(self):
-        """Show the controls and the saved model of the chosen provider."""
+        """Show the controls of the chosen provider."""
         provider = self._provider()
         for name, edit in self.api_key_edits.items():
             edit.setVisible(name == provider)
         self.api_key_label.setText(f"{APIProvider(provider).label} API Key:")
 
+        for combos in (self.model_combos, self.vision_model_combos):
+            for name, combo in combos.items():
+                self._model_form.setRowVisible(combo, name == provider)
         for field, visible in (
-            (self.model_combo, is_llm_provider(provider)),
             (self.openai_reasoning_effort_combo, provider == "openai"),
             (self.google_reasoning_effort_combo, provider == "google"),
-            (self.openai_vision_model_combo, provider == "openai"),
-            (self.google_vision_model_edit, provider == "google"),
             (self.deepl_plan_combo, provider == "deepl"),
         ):
             self._model_form.setRowVisible(field, visible)
         self.tab_widget.setTabVisible(self.tab_widget.indexOf(self._stylist_tab), is_llm_provider(provider))
 
-        self.model_combo.setEditText(config_service.get_setting(f"{provider}_model") or "")
         self._load_models()
 
     def _load_models(self):
@@ -520,9 +516,6 @@ class SettingsDialog(QDialog, SettingsObserver):
         self._model_list_request += 1
         provider = self._provider()
         api_key = self.api_key_edits[provider].text().strip()
-        self.openai_vision_model_combo.setEnabled(bool(api_key))
-        self.google_vision_model_edit.setEnabled(bool(api_key))
-
         if not is_llm_provider(provider):
             self._model_form.setRowVisible(self.model_status_label, False)
         elif not api_key:
@@ -541,11 +534,9 @@ class SettingsDialog(QDialog, SettingsObserver):
             self._show_model_list(models, problem)
 
     def _show_model_list(self, models: list, status: str = ""):
-        """Replace the models offered by the combos, keeping their text."""
-        combos = [self.model_combo]
-        if self._provider() == "openai":
-            combos.append(self.openai_vision_model_combo)
-        for combo in combos:
+        """Replace the models offered by the combos of the current provider, keeping their text."""
+        provider = self._provider()
+        for combo in (self.model_combos[provider], self.vision_model_combos[provider]):
             text = combo.currentText()
             combo.clear()
             combo.addItems(models)
@@ -559,14 +550,18 @@ class SettingsDialog(QDialog, SettingsObserver):
         for key, (getter, _) in self._fields.items():
             value = getter()
             values[key] = value.strip() if isinstance(value, str) else value
-        model = self.model_combo.currentText().strip()
-        if model:
-            values[f"{self._provider()}_model"] = model
         return values
 
     def _on_save(self):
         """Save only the changed values and close on success."""
         patch = {key: value for key, value in self._read_form().items() if value != self._baseline.get(key)}
+
+        for provider in self.model_combos:
+            for suffix, name in (("model", "model"), ("vision_model", "vision model")):
+                if patch.get(f"{provider}_{suffix}") == "":
+                    label = APIProvider(provider).label
+                    QMessageBox.warning(self, "Validation Error", f"Choose a {name} for {label}.")
+                    return
 
         if not patch or config_service.update_settings(patch):
             self.accept()
