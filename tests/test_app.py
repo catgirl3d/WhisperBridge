@@ -102,7 +102,6 @@ def fake_copy_translate(mocker, response):
     """Selected text "hello" without sending any keys, answered by the translation service with the response."""
     mocker.patch.object(CopyTranslateService, "_copy_selected_text", return_value="hello")
     service = mocker.patch.object(copy_translate_service, "get_translation_service").return_value
-    service.is_available = True
     service.translate_text.return_value = response
 
 

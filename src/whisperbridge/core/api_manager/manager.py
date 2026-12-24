@@ -101,20 +101,9 @@ class APIManager:
         """Check if API manager is initialized."""
         return self._is_initialized
 
-    def has_current_provider(self) -> bool:
-        """Check whether a client exists for the currently configured provider."""
-        try:
-            self._resolve_provider()
-            return True
-        except RuntimeError:
-            return False
-
-    def _resolve_provider(self, provider_name: Optional[str] = None) -> APIProvider:
+    def _resolve_provider(self) -> APIProvider:
         """
         Resolve and validate the configured API provider.
-
-        Args:
-            provider_name: Optional provider name override.
 
         Returns:
             The resolved APIProvider.
@@ -122,7 +111,7 @@ class APIManager:
         Raises:
             RuntimeError: If provider is invalid or not available.
         """
-        resolved_name = (provider_name or self.config_service.get_setting("api_provider") or "openai").strip().lower()
+        resolved_name = (self.config_service.get_setting("api_provider") or "openai").strip().lower()
         try:
             selected_provider = APIProvider(resolved_name)
         except ValueError:

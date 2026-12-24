@@ -29,11 +29,6 @@ class TranslationService:
     def __init__(self):
         self._api_manager = get_api_manager()
 
-    @property
-    def is_available(self) -> bool:
-        """Whether there is a client for the configured provider."""
-        return self._api_manager.has_current_provider()
-
     def translate_text(self, text: str, ui_source_lang: str, ui_target_lang: str) -> TranslationResponse:
         """Translate the text. Auto-swap, if it is on, matters more than the selected languages."""
         logger.info(f"Translating {len(text)} characters")

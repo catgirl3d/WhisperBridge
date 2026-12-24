@@ -8,7 +8,6 @@ from loguru import logger
 from pynput.keyboard import Controller, Key, KeyCode
 from PySide6.QtCore import QObject, Signal
 
-from ..core.api_manager.errors import APIError, APIErrorType
 from ..utils.keyboard_utils import KeyboardUtils
 from .config_service import config_service
 from .notification_service import get_notification_service
@@ -95,9 +94,6 @@ class CopyTranslateService(QObject):
     def _translate(self, text: str):
         logger.info(f"Copy-translate: {len(text)} characters copied")
         service = get_translation_service()
-        if not service.is_available:
-            self.result_ready.emit(text, "", APIError(APIErrorType.UNKNOWN, "Translation service not configured"))
-            return
 
         get_notification_service().info("Translating...")
         settings = config_service.get_settings()

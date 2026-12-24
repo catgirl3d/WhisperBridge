@@ -135,7 +135,6 @@ def desktop(hotkeys, monkeypatch):
 @pytest.fixture
 def translator(monkeypatch):
     translator = Mock(spec=TranslationService)
-    translator.is_available = True
     translator.translate_text.return_value = TRANSLATED
     monkeypatch.setattr(copy_translate_service, "get_translation_service", lambda: translator)
     return translator
@@ -269,13 +268,22 @@ def test_waits_for_a_slow_program_as_long_as_the_settings_say(service, desktop, 
     assert [call.args for call in notifier.warning.call_args_list] == ([] if expected else [(NOTHING_COPIED,)])
 
 
-def test_unavailable_provider_is_reported_with_the_original_text(service, translator, results):
-    translator.is_available = False
+def test_missing_api_key_is_reported_with_the_original_text(desktop, hotkeys, notifier, results, monkeypatch):
+    """No key at all: the real translation service refuses by itself, and the text is shown with that error."""
+    from whisperbridge.core import api_manager
+    from whisperbridge.services import translation_service
+
+    monkeypatch.setattr(api_manager, "_api_manager", None)  # a fresh manager that knows no key
+    monkeypatch.setattr(translation_service, "_translation_service", None)
+    api_manager.init_api_manager()
+    service = copy_translate_service.CopyTranslateService(hotkeys)
+    service.result_ready.connect(lambda *result: results.append(result))
 
     service.run()
 
-    assert results == [("hello", "", APIError(APIErrorType.UNKNOWN, "Translation service not configured"))]
-    translator.translate_text.assert_not_called()
+    assert results == [
+        ("hello", "", APIError(APIErrorType.UNKNOWN, "The configured API provider 'openai' is not available. Please check your API key in the settings."))
+    ]
 
 
 def test_error_of_a_failed_translation_is_emitted(service, translator, results):
