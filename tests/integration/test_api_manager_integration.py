@@ -114,7 +114,6 @@ class TestAPIManagerIntegration:
     def test_model_cache_is_session_local(self, mock_config_service, mocker):
         """Test that model cache is cleared when an API manager shuts down."""
         from whisperbridge.core.api_manager.manager import APIManager
-        mocker.patch("whisperbridge.core.api_manager.providers.validate_api_key_format", return_value=True)
 
         # 1. Session 1: Fetch and cache
         mock_config_service.get_setting.return_value = "sk-test"

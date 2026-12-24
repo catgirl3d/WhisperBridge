@@ -2,7 +2,7 @@
 Tests for ProviderRegistry class in api_manager.providers module.
 
 This module tests provider management functionality including:
-- Provider initialization with valid/invalid keys
+- Provider initialization with and without keys
 - Client retrieval
 - Provider clearing
 - DeepL plan parameter handling
@@ -29,12 +29,6 @@ class TestProviderInitialization:
             "api_timeout": 30,
         }.get(key)
 
-        # Mock validate_api_key_format to return True
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.validate_api_key_format",
-            return_value=True
-        )
-
         mock_client = mocker.Mock()
         mocker.patch(
             "whisperbridge.core.api_manager.providers.openai.OpenAI",
@@ -48,28 +42,6 @@ class TestProviderInitialization:
         # Assert
         assert registry.is_provider_available(APIProvider.OPENAI) is True
         assert registry.get_client(APIProvider.OPENAI) == mock_client
-
-    def test_initialize_with_invalid_key_format(self, mock_config_service, mocker, loguru_caplog):
-        """Test graceful degradation when API key format is invalid."""
-        # Arrange
-        mock_config_service.get_setting.side_effect = lambda key: {
-            "openai_api_key": "invalid-key-no-sk-prefix",
-            "api_timeout": 30,
-        }.get(key)
-
-        # Mock validate_api_key_format to return False
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.validate_api_key_format",
-            return_value=False
-        )
-
-        # Act
-        registry = ProviderRegistry(mock_config_service)
-        registry.initialize_all()
-
-        # Assert
-        assert registry.is_provider_available(APIProvider.OPENAI) is False
-        assert any("Invalid OpenAI API key format" in record.message for record in loguru_caplog.records)
 
     def test_initialize_without_api_keys(self, mock_config_service, mocker):
         """Test behavior when no API keys are configured."""
@@ -97,12 +69,6 @@ class TestClientRetrieval:
             "openai_api_key": "sk-test123",
             "api_timeout": 30,
         }.get(key)
-
-        # Mock validate_api_key_format to return True
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.validate_api_key_format",
-            return_value=True
-        )
 
         mock_client = mocker.Mock()
         mocker.patch(
@@ -146,12 +112,6 @@ class TestProviderClearing:
             "api_timeout": 30,
         }.get(key)
 
-        # Mock validate_api_key_format to return True
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.validate_api_key_format",
-            return_value=True
-        )
-
         mock_openai_client = mocker.Mock()
         mock_google_client = mocker.Mock()
         mocker.patch(
@@ -187,12 +147,6 @@ class TestDeepLPlanParameter:
             "api_timeout": 30,
         }.get(key)
 
-        # Mock validate_api_key_format to return True
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.validate_api_key_format",
-            return_value=True
-        )
-
         mock_deepl_client = mocker.Mock()
         deepl_init_mock = mocker.patch(
             "whisperbridge.core.api_manager.providers.DeepLClientAdapter",
@@ -224,12 +178,6 @@ class TestSimultaneousInitialization:
             "api_timeout": 30,
         }.get(key)
 
-        # Mock validate_api_key_format to return True
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.validate_api_key_format",
-            return_value=True
-        )
-
         mock_openai_client = mocker.Mock()
         mock_google_client = mocker.Mock()
         mock_deepl_client = mocker.Mock()
@@ -260,7 +208,7 @@ class TestSimultaneousInitialization:
 
 KEYS = {
     APIProvider.OPENAI: "sk-" + "a" * 48,
-    APIProvider.GOOGLE: "AIza" + "a" * 35,
+    APIProvider.GOOGLE: "AQ." + "a" * 50,
     APIProvider.DEEPL: "12345678-1234-1234-1234-123456789012:fx",
 }
 

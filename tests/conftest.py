@@ -188,11 +188,9 @@ def mock_config_service(mocker):
 
 
 @pytest.fixture
-def api_manager(mock_config_service, mocker):
+def api_manager(mock_config_service):
     """Create an APIManager instance for testing."""
     from whisperbridge.core.api_manager.manager import APIManager
-    # Patch validate_api_key_format to return True for our test keys
-    mocker.patch("whisperbridge.core.api_manager.providers.validate_api_key_format", return_value=True)
     return APIManager(mock_config_service)
 
 

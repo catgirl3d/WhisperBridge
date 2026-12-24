@@ -35,7 +35,6 @@ from ..core.config import (
     OPENAI_REASONING_EFFORT_OPTIONS,
     Settings,
     is_llm_provider,
-    validate_api_key_format,
 )
 from ..core.provider_catalog import APIProvider
 from ..core.updater import RELEASES_PAGE
@@ -44,13 +43,6 @@ from ..services.config_service import SettingsObserver, config_service
 from ..utils.help_texts import HELP_TEXTS
 from .widgets.hotkey_edit import HotkeyEdit
 from .workers import ApiTestWorker, ModelListWorker, UpdateCheckWorker, UpdateDownloadWorker
-
-
-_KEY_FORMAT_ERRORS = {
-    "openai": "Invalid API key format (expected OpenAI key with 'sk-' prefix and valid structure).",
-    "google": "Invalid API key format (expected Google key with 'AIza' prefix and valid structure).",
-    "deepl": "Invalid API key format (expected DeepL key like UUID; free keys may end with ':fx').",
-}
 
 
 def _combo_data(combo: QComboBox):
@@ -522,8 +514,6 @@ class SettingsDialog(QDialog, SettingsObserver):
             self._model_form.setRowVisible(self.model_status_label, False)
         elif not api_key:
             self._show_model_list([], "No API key configured")
-        elif not validate_api_key_format(api_key, provider):
-            self._show_model_list([], "Invalid API key format")
         else:
             self._show_model_list([], "Loading models...")
             temp_key = api_key if api_key != config_service.get_setting(f"{provider}_api_key") else None
@@ -602,10 +592,6 @@ class SettingsDialog(QDialog, SettingsObserver):
 
         if not api_key:
             QMessageBox.warning(self, "Validation Error", "Please enter an API key.")
-            return
-
-        if not validate_api_key_format(api_key, provider):
-            QMessageBox.warning(self, "Validation Error", _KEY_FORMAT_ERRORS[provider])
             return
 
         self.test_api_button.setEnabled(False)

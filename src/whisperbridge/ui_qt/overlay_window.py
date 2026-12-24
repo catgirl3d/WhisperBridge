@@ -17,7 +17,7 @@ from PySide6.QtGui import QAction, QIcon, QTextCursor, QTransform
 from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton, QTextEdit
 
 from ..core.api_manager.errors import APIError, APIErrorType
-from ..core.config import is_llm_provider, validate_api_key_format
+from ..core.config import is_llm_provider
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import SettingsObserver, config_service
 from ..utils.language_utils import detect_language, get_language_name, get_supported_languages
@@ -126,8 +126,6 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         key = getattr(settings, f"{provider.value}_api_key")
         if not key:
             return False, f"{provider.label} API key is not configured"
-        if not validate_api_key_format(key, provider.value):
-            return False, f"{provider.label} API key format is invalid"
         return True, ""
 
     def _update_api_state_and_ui(self) -> None:

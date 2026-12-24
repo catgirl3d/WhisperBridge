@@ -20,7 +20,7 @@ from whisperbridge.utils.help_texts import HELP_TEXTS
 
 KEYS = {
     "openai": "sk-" + "a" * 24,
-    "google": "AIza" + "b" * 35,
+    "google": "AQ." + "b" * 50,
     "deepl": "12345678-1234-1234-1234-123456789abc:fx",
 }
 OTHER_OPENAI_KEY = "sk-" + "z" * 24
@@ -529,18 +529,16 @@ def test_google_model_list_does_not_reach_the_openai_vision_combo(open_dialog, w
     assert items(dialog.openai_vision_model_combo) == ["gpt-a"]
 
 
-@pytest.mark.parametrize("typed, expected", [("", "No API key configured"), ("bad", "Invalid API key format")])
-def test_unusable_key_is_explained_and_requests_nothing(open_dialog, workers, qtbot, typed, expected):
+def test_cleared_key_is_explained_and_requests_nothing(open_dialog, workers, qtbot):
     store_keys("openai")
     dialog = open_dialog()
     workers.answer_models(["gpt-a"])
 
     type_key(dialog, "openai", "x")
     qtbot.keyClick(dialog.api_key_edits["openai"], Qt.Key.Key_Backspace)
-    QTest.keyClicks(dialog.api_key_edits["openai"], typed)
     qtbot.wait(700)
 
-    assert model_status(dialog) == expected
+    assert model_status(dialog) == "No API key configured"
     assert items(dialog.model_combo) == []
     assert len(workers.of(ModelListWorker)) == 1
 
@@ -576,7 +574,7 @@ def test_typed_key_loads_the_list_after_a_pause(open_dialog, workers, qtbot):
     edit = dialog.api_key_edits["openai"]
     edit.setText(OTHER_OPENAI_KEY)
 
-    for _ in range(8):  # every keystroke leaves a well-formed key, typing goes on for longer than the pause
+    for _ in range(8):  # typing goes on for longer than the pause
         QTest.keyClicks(edit, "y")
         qtbot.wait(100)
 
@@ -602,16 +600,28 @@ def test_api_test_uses_the_deepl_plan_of_the_form(open_dialog, workers):
     assert (worker.provider, worker.api_key, worker.deepl_plan) == ("deepl", KEYS["deepl"], "pro")
 
 
-@pytest.mark.parametrize("typed, reason", [("", "Please enter an API key."), ("bad", "expected OpenAI key")])
-def test_api_test_without_a_usable_key_says_why(open_dialog, workers, messages, typed, reason):
+def test_api_test_without_a_key_says_so(open_dialog, workers, messages):
     dialog = open_dialog()
-    dialog.api_key_edits["openai"].setText(typed)
+    dialog.api_key_edits["openai"].setText("")
 
     dialog.test_api_button.click()
 
     assert workers.of(ApiTestWorker) == []
-    assert reason in messages["warning"].call_args.args[2]
+    assert "Please enter an API key." in messages["warning"].call_args.args[2]
     assert dialog.test_api_button.isEnabled()
+
+
+@pytest.mark.parametrize("key", ["AQ." + "z" * 50, "looks-like-no-key"])
+def test_key_of_any_look_is_tried(open_dialog, workers, messages, key):
+    store(api_provider="google")
+    dialog = open_dialog()
+    dialog.api_key_edits["google"].setText(key)
+
+    dialog.test_api_button.click()
+
+    [(worker, _)] = workers.of(ApiTestWorker)
+    assert (worker.provider, worker.api_key) == ("google", key)
+    assert not any(box.called for box in messages.values())
 
 
 @pytest.mark.parametrize("success, box", [(True, "information"), (False, "warning")])

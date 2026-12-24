@@ -7,7 +7,6 @@ from loguru import logger
 
 from ...providers.deepl_adapter import DeepLClientAdapter
 from ...providers.google_chat_adapter import GoogleChatClientAdapter
-from ..config import validate_api_key_format
 from ..provider_catalog import APIProvider
 
 
@@ -36,9 +35,6 @@ class ProviderRegistry:
         api_key = self._config.get_setting(f"{provider.value}_api_key")
         if not api_key:
             logger.info(f"{provider.label} API key is not set")
-            return
-        if not validate_api_key_format(api_key, provider.value):
-            logger.error(f"Invalid {provider.label} API key format")
             return
         try:
             self._clients[provider] = create_client(

@@ -361,36 +361,3 @@ def ensure_config_dir() -> Path:
     config_path = get_config_path()
     config_path.mkdir(exist_ok=True)
     return config_path
-
-
-def validate_api_key_format(api_key: str, provider: Optional[str] = "openai") -> bool:
-    """Validate API key format for supported providers.
-
-    Supported providers:
-      - openai: keys start with 'sk-' and contain 20+ characters (letters, digits, '-', or '_') after the prefix
-      - google: keys start with 'AIza' followed by 35+ URL-safe characters (letters, digits, '_' or '-')
-      - deepl: UUID-style key, DeepL Free keys often end with ':fx' (suffix optional)
-    """
-    if not api_key or not isinstance(api_key, str):
-        return False
-
-    prov = (provider or "openai").lower()
-
-    try:
-        if prov == "openai":
-            pattern = r"^sk-[A-Za-z0-9_-]{20,}$"
-            return bool(re.match(pattern, api_key))
-        if prov == "google":
-            pattern = r"^AIza[0-9A-Za-z_-]{35,}$"
-            return bool(re.match(pattern, api_key))
-        if prov == "deepl":
-            # Match 8-4-4-4-12 hex UUID, optional ':fx' suffix (DeepL Free)
-            pattern = r"^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}(:fx)?$"
-            if re.match(pattern, api_key):
-                return True
-            # Allow generic long keys as a fallback
-            return len(api_key) >= 16
-        # Generic fallback for unknown providers
-        return len(api_key) >= 16
-    except Exception:
-        return False
