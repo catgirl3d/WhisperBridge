@@ -463,17 +463,6 @@ class TestVisionRequests:
         assert response is not None
         assert mock_google_client.chat.completions.create.call_args.kwargs["model"] == "gemini-2.5-flash"
 
-    def test_make_vision_request_validation_no_image(self, initialized_openai_manager):
-        """Test that vision request requires an image part."""
-        messages = [{"role": "user", "content": [{"type": "text", "text": "No image here"}]}]
-
-        # Act & Assert
-        with pytest.raises(ValueError, match="Vision request requires an image part"):
-            initialized_openai_manager.make_vision_request(
-                messages=messages,
-                model_hint="gpt-5.4-mini",
-            )
-
     def test_make_vision_request_unsupported_provider(self, initialized_deepl_manager):
         """Test that vision request fails for DeepL provider."""
         messages = [

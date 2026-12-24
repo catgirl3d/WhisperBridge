@@ -235,9 +235,6 @@ class APIManager:
         """
         Makes a vision request using the configured provider for multimodal content.
 
-        This method handles vision-capable providers (OpenAI, Google) and normalizes
-        responses to an OpenAI-like structure. For non-vision providers, raises an error.
-
         Args:
             messages: OpenAI-style message list with multimodal content.
             model_hint: Suggested model name (e.g., settings.openai_vision_model or settings.google_vision_model).
@@ -246,38 +243,16 @@ class APIManager:
             The response, in the format OpenAI answers in.
 
         Raises:
-            ValueError: If provider doesn't support vision or input validation fails.
+            ValueError: If the provider cannot read images or no model is chosen.
         """
-        # Select provider from settings
         selected_provider = self._resolve_provider()
-
-        # Validate provider supports vision
         if selected_provider not in (APIProvider.OPENAI, APIProvider.GOOGLE):
             raise ValueError(f"{selected_provider.label} cannot read text in images. Choose another provider in the settings.")
 
-        # Resolve final model
-        final_model = self._resolve_model(
+        model = self._resolve_model(
             model_hint, missing_message="No vision model is selected. Choose one in the settings."
         )
-
-        # Validate input: require at least one image part for vision request
-        has_image = False
-        for msg in messages:
-            if msg.get("role") == "user" and isinstance(msg.get("content"), list):
-                for part in msg["content"]:
-                    if isinstance(part, dict) and part.get("type") == "image_url":
-                        has_image = True
-                        break
-            if has_image:
-                break
-        if not has_image:
-            raise ValueError("Vision request requires an image part")
-
-        # Build LLM params
-        api_params = self._build_llm_params(final_model, messages)
-
-        # Route to adapter (both providers now use the same path)
-        return self.make_request_sync(selected_provider, **api_params)
+        return self.make_request_sync(selected_provider, **self._build_llm_params(model, messages))
 
     def extract_text_from_response(self, response: Any) -> str:
         """Text of the answer, "" if there is none. All providers answer in the OpenAI format."""
