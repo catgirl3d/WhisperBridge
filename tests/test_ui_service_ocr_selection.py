@@ -1,36 +1,37 @@
 """OCR from the hotkey to the result window; only the screen and the network are stubs."""
 
 import pytest
-from PIL import Image
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QMessageBox
 
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services import ui_service
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.ocr_service import OCRResult
-from whisperbridge.services.screen_capture_service import CaptureResult, ScreenCaptureService
 from whisperbridge.services.translation_service import TranslationResponse
-from whisperbridge.utils.screen_utils import Rectangle
 
-DESKTOP = Rectangle(-200, 0, 400, 200)
-SELECTION = QRect(-120, 50, 300, 80)
+DESKTOP = QRect(-200, 0, 400, 200)
+BLUE = QRect(80, 50, 300, 80)  # in the picture of the desktop
 
 
 @pytest.fixture
 def capture(ui, mocker):
-    """Real capture service with a fake screen: the desktop is red, except the blue selection."""
+    """The screen is fake: a red desktop with a blue rectangle on it."""
     mocker.patch.object(ui_service, "BUILD_OCR_ENABLED", True)
-    ui.selection_overlay.start = mocker.Mock()
-    service = ScreenCaptureService()
-    desktop = Image.new("RGB", (DESKTOP.width, DESKTOP.height), "red")
-    desktop.paste("blue", (80, 50, 380, 130))
-    service.capture_virtual_desktop = mocker.Mock(return_value=CaptureResult(desktop, DESKTOP, True))
-    service.capture_area = mocker.Mock(
-        side_effect=lambda region: CaptureResult(Image.new("RGB", (region.width, region.height), "green"), region, True)
-    )
-    mocker.patch.object(ui_service, "get_capture_service", return_value=service)
-    return service
+    screen = mocker.patch.object(ui_service, "QGuiApplication").primaryScreen.return_value
+    screen.virtualGeometry.return_value = DESKTOP
+    picture = QPixmap(DESKTOP.size())
+    picture.fill(QColor("red"))
+    painter = QPainter(picture)
+    painter.fillRect(BLUE, QColor("blue"))
+    painter.end()
+    return mocker.patch.object(ui_service, "take_screenshot", return_value=picture)
+
+
+def _select_blue_rectangle(ui, qtbot):
+    qtbot.mousePress(ui.selection_overlay, Qt.MouseButton.LeftButton, pos=BLUE.topLeft())
+    qtbot.mouseRelease(ui.selection_overlay, Qt.MouseButton.LeftButton, pos=BLUE.bottomRight())
 
 
 def _recognized_image(ui):
@@ -39,49 +40,32 @@ def _recognized_image(ui):
     return worker.image
 
 
-def test_selection_is_cut_out_of_the_frozen_frame(ui, capture):
+def test_selection_is_cut_out_of_the_still_picture(ui, capture, qtbot):
     ui.activate_ocr()
-    frame = capture.capture_virtual_desktop.return_value
-    ui.selection_overlay.start.assert_called_once_with(frozen_image=frame.image, frozen_rect=DESKTOP)
+    capture.assert_called_once_with(DESKTOP)
 
-    ui.selection_overlay.selectionCompleted.emit(SELECTION)
+    _select_blue_rectangle(ui, qtbot)
 
     image = _recognized_image(ui)
     assert image.size == (300, 80)
     assert image.getcolors() == [(300 * 80, (0, 0, 255))]
-    capture.capture_area.assert_not_called()
-
-
-@pytest.mark.parametrize("reason", ["no frame", "frame too large"])
-def test_selection_without_a_frozen_frame_is_captured_from_the_screen(ui, capture, mocker, reason):
-    if reason == "no frame":
-        capture.capture_virtual_desktop.return_value = CaptureResult(None, None, False, "failed")
-    else:
-        mocker.patch.object(ui, "MAX_FROZEN_CAPTURE_MEGAPIXELS", 0.01)
-
-    ui.activate_ocr()
-    ui.selection_overlay.start.assert_called_once_with()
-    ui.selection_overlay.selectionCompleted.emit(SELECTION)
-
-    region = capture.capture_area.call_args.args[0]
-    assert (region.x, region.y, region.width, region.height) == (-120, 50, 300, 80)
-    assert _recognized_image(ui).getcolors() == [(300 * 80, (0, 128, 0))]
 
 
 def test_failed_capture_is_reported_and_nothing_is_recognized(ui, capture):
-    capture.capture_area.side_effect = lambda region: CaptureResult(None, None, False, "failed")
+    capture.return_value = None
 
-    ui.selection_overlay.selectionCompleted.emit(SELECTION)
+    ui.activate_ocr()
 
+    assert not ui.selection_overlay.isVisible()
     ui.app.create_and_run_worker.assert_not_called()
     ui.notifier.error.assert_called_once_with("Screen capture failed")
 
 
-def test_canceled_selection_drops_the_frame(ui, capture):
+def test_canceled_selection_recognizes_nothing(ui, capture, qtbot):
     ui.activate_ocr()
-    ui.selection_overlay.selectionCanceled.emit()
+    qtbot.keyClick(ui.selection_overlay, Qt.Key.Key_Escape)
 
-    assert ui._frozen_capture is None
+    ui.app.create_and_run_worker.assert_not_called()
     ui.notifier.info.assert_called_once_with("Canceled")
 
 
@@ -95,7 +79,8 @@ def test_switched_off_ocr_says_so_instead_of_starting(ui, capture, mocker, in_bu
 
     ui.activate_ocr()
 
-    ui.selection_overlay.start.assert_not_called()
+    capture.assert_not_called()
+    assert not ui.selection_overlay.isVisible()
     ui.notifier.error.assert_called_once_with(message)
 
 
@@ -153,7 +138,7 @@ def test_selected_area_is_recognized_and_translated_in_the_window(ui, capture, p
     ui.app.services = mocker.Mock(ui_service=ui)
 
     ui.activate_ocr()
-    ui.selection_overlay.selectionCompleted.emit(SELECTION)
+    _select_blue_rectangle(ui, qtbot)
 
     qtbot.waitUntil(lambda: "ocr" in ui.overlay_windows and ui.overlay_windows["ocr"].isVisible(), timeout=5000)
     view = ui.overlay_windows["ocr"].view

@@ -8,6 +8,7 @@ from typing import Dict, Optional
 import pyperclip
 from loguru import logger
 from PySide6.QtCore import QThread
+from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from ..core.api_manager.errors import APIError
@@ -18,10 +19,9 @@ from ..ui_qt.selection_overlay import SelectionOverlayQt
 from ..ui_qt.settings_dialog import SettingsDialog
 from ..ui_qt.tray import TrayManager
 from ..ui_qt.workers import CaptureOcrTranslateWorker
-from ..utils.screen_utils import Rectangle
 from .config_service import config_service
 from .notification_service import get_notification_service
-from .screen_capture_service import get_capture_service
+from .screen_capture_service import take_screenshot, to_pil_image
 
 
 def ui_action(func):
@@ -45,14 +45,11 @@ def ui_action(func):
 class UIService:
     """Creates, shows and closes windows. Not a QObject: worker signals must arrive through QtApp."""
 
-    MAX_FROZEN_CAPTURE_MEGAPIXELS = 32.0
-
     def __init__(self, app):
         self.app = app
         self.overlay_windows: Dict[str, OverlayWindow] = {}
         self.settings_dialog: Optional[SettingsDialog] = None
         self.reader_window: Optional[ReaderWindow] = None
-        self._frozen_capture = None
         self._create_ui_components()
 
     def _create_ui_components(self):
@@ -114,7 +111,7 @@ class UIService:
 
     @ui_action
     def activate_ocr(self):
-        """Let the user select a screen area to recognize."""
+        """Let the user select an area on a still picture of the desktop: menus and tooltips would vanish from the live one."""
         if not BUILD_OCR_ENABLED:
             get_notification_service().error("OCR is not available in this build.")
             return
@@ -122,55 +119,22 @@ class UIService:
             get_notification_service().error("OCR is disabled in settings.")
             return
 
-        # Select on a still frame of the desktop; without one the selection works on the live screen
-        capture = get_capture_service().capture_virtual_desktop()
-        if capture.success and self._is_within_frame_limit(capture.image):
-            self._frozen_capture = capture
-            self.selection_overlay.start(frozen_image=capture.image, frozen_rect=capture.rectangle)
-        else:
-            self._frozen_capture = None
-            self.selection_overlay.start()
-
-    def _is_within_frame_limit(self, image) -> bool:
-        """Check whether the still frame is small enough to keep in memory."""
-        width, height = image.size
-        megapixels = width * height / 1_000_000
-        if megapixels <= self.MAX_FROZEN_CAPTURE_MEGAPIXELS:
-            return True
-        logger.warning(f"Desktop frame is too large to freeze ({megapixels:.1f} MP), selecting on the live screen")
-        return False
+        desktop = QGuiApplication.primaryScreen().virtualGeometry()
+        picture = take_screenshot(desktop)
+        if picture is None:
+            get_notification_service().error("Screen capture failed")
+            return
+        self.selection_overlay.start(picture, desktop)
 
     def _on_selection_canceled(self):
-        self._frozen_capture = None
         get_notification_service().info("Canceled")
 
     @ui_action
-    def _on_selection_completed(self, rect):
-        """Recognize and translate the selected area.
-
-        ``rect`` is in Qt logical virtual-desktop coordinates, the space of ``QScreen.geometry()``.
-        """
-        frozen, self._frozen_capture = self._frozen_capture, None
-        region = Rectangle(rect.x(), rect.y(), rect.width(), rect.height())
-        capture_service = get_capture_service()
-
-        capture = None
-        if frozen is not None:
-            capture = capture_service.crop_captured_image(
-                captured_image=frozen.image,
-                captured_rectangle=frozen.rectangle,
-                target_rectangle=region,
-            )
-            if not capture.success:
-                logger.warning(f"Failed to crop the frozen frame, capturing the screen: {capture.error_message}")
-        if capture is None or not capture.success:
-            capture = capture_service.capture_area(region)
-        if not capture.success:
-            get_notification_service().error("Screen capture failed")
-            return
-
+    def _on_selection_completed(self, selected: QPixmap):
+        """Recognize and translate the selected part of the picture."""
         # QtApp's slot brings the result back to the main thread
-        self.app.create_and_run_worker(CaptureOcrTranslateWorker(image=capture.image), self.app._handle_worker_finished)
+        worker = CaptureOcrTranslateWorker(image=to_pil_image(selected))
+        self.app.create_and_run_worker(worker, self.app._handle_worker_finished)
 
     # --- Results of background work -----------------------------------------------
 

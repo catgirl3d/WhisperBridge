@@ -89,7 +89,7 @@ def test_window_hotkey_shows_and_hides_the_translator_and_can_be_changed(start_a
 
 
 def test_ocr_hotkey_starts_the_selection(start_app, qtbot, mocker):
-    mocker.patch.object(ui_service, "get_capture_service").return_value.capture_virtual_desktop.return_value.success = False
+    mocker.patch.object(ui_service, "take_screenshot")  # the real screen is not read
     app = start_app(translate_hotkey="ctrl+shift+o", ocr_enabled=True)
     start = mocker.patch.object(app.services.ui_service.selection_overlay, "start")
 
