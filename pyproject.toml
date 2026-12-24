@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=62.6", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "whisperbridge"
-dynamic = ["version"]
+dynamic = ["version", "dependencies"]
 description = "Desktop application for quick text translation using OCR and GPT API"
 readme = "README.md"
 license = {text = "MIT"}
@@ -27,21 +27,6 @@ classifiers = [
     "Topic :: Utilities",
     "Topic :: Multimedia :: Graphics :: Capture :: Screen Capture",
     "Topic :: Text Processing :: Linguistic",
-]
-dependencies = [
-    "pynput>=1.7.6",
-    "pillow>=10.0.0",
-    "openai>=1.58.0",
-    "google-genai>=1.0.0",
-    "httpx>=0.25.0",
-    "tenacity>=8.2.0",
-    "pydantic>=2.4.0",
-    "pydantic-settings>=2.0.0",
-    "keyring>=24.2.0",
-    "loguru>=0.7.2",
-    "pyperclip>=1.8.2",
-    "PySide6>=6.9.2",
-    "qtawesome>=1.2.3",
 ]
 
 [project.optional-dependencies]
@@ -84,6 +69,7 @@ whisperbridge = ["assets/*", "config/*", "assets/icons/*", "assets/sounds/*", "a
 
 [tool.setuptools.dynamic]
 version = {attr = "whisperbridge.core.version.__version__"}
+dependencies = {file = ["requirements.txt"]}
 
 [tool.black]
 line-length = 200

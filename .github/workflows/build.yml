@@ -41,7 +41,7 @@ jobs:
       run: |
         pip install --upgrade pip
         pip install -r requirements.txt
-        pip install pyinstaller
+        pip install pyinstaller==6.18.0
 
     - name: Build executable
       shell: pwsh

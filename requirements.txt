@@ -1,29 +1,24 @@
-# WhisperBridge Requirements
-# Core dependencies for the WhisperBridge application
+# The only list of the libraries the app needs, pyproject.toml reads it too.
+# Exact versions: the released exe has to contain what the tests ran with. With the newest
+# versions of December 2026 (PySide6 6.12, openai 3, google-genai 3) the app does not start.
 
-# UI Framework
-PySide6>=6.9.2
-qtawesome>=1.4.0
+# UI
+PySide6==6.10.1
+qtawesome==1.4.1
 
-# System Integration
-pynput>=1.7.6
-pillow>=10.0.0
+# Hotkeys, clipboard, screenshots
+pynput==1.8.1
+pyperclip==1.11.0
+pillow==12.1.0
 
-# AI/API Integration
-openai>=1.58.0
-google-genai>=1.0.0
-httpx>=0.25.0
-tenacity>=8.2.0
+# Providers
+openai==2.15.0
+google-genai==1.60.0
+httpx==0.28.1
+tenacity==9.1.2
 
-# Configuration and Data
-pydantic>=2.4.0
-pydantic-settings>=2.0.0
-keyring>=24.2.0
-# Logging
-loguru>=0.7.2
-
-# SSL/TLS Certificates
-certifi>=2024.4.0
-
-# Clipboard
-pyperclip>=1.8.2
+# Settings and log
+pydantic==2.12.5
+pydantic-settings==2.12.0
+keyring==25.7.0
+loguru==0.7.3
