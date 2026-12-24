@@ -29,6 +29,17 @@ jobs:
           throw "Tag $env:GITHUB_REF_NAME does not match __version__ '$version' in src/whisperbridge/core/version.py"
         }
 
+    - name: Take the release notes from CHANGELOG.md
+      shell: python
+      run: |
+        import os, pathlib, re
+        version = os.environ["GITHUB_REF_NAME"].split("v")[-1]
+        changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+        section = re.search(rf"^## v{re.escape(version)} [^\n]*\d{{4}}-\d\d-\d\d\n(.*?)(?=^## v|\Z)", changelog, re.M | re.S)
+        if not section or not section[1].strip():
+          raise SystemExit(f"CHANGELOG.md has no section 'v{version}' with a date, or it is empty")
+        pathlib.Path("release-notes.md").write_text(section[1].strip(), encoding="utf-8")
+
     - name: Install UPX
       shell: pwsh
       run: |
@@ -52,6 +63,7 @@ jobs:
       uses: softprops/action-gh-release@v1
       with:
         files: dist/WhisperBridge.exe
+        body_path: release-notes.md
         draft: false
         prerelease: false
         generate_release_notes: true
