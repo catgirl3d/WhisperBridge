@@ -39,10 +39,10 @@ class APIError:
 
 
 class IncompleteAnswer(Exception):
-    """The model stopped before the end of its answer. `text` is what it had written by then."""
+    """The model did not finish its answer. `text` is what it had written by then."""
 
     def __init__(self, text: str, reason: str):
-        super().__init__(f"The model stopped before the end of its answer: {reason}")
+        super().__init__(f"The model did not finish its answer: {reason}")
         self.text = text
         self.reason = reason
 

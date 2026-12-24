@@ -179,7 +179,10 @@ class GoogleChatClientAdapter:
 
     @staticmethod
     def _to_openai_format(response: Any) -> Any:
-        reason = response.candidates[0].finish_reason if response.candidates else None
+        if response.candidates:
+            reason = response.candidates[0].finish_reason
+        else:  # the request itself was refused
+            reason = response.prompt_feedback.block_reason if response.prompt_feedback else None
         if reason:
             reason = {"STOP": "stop", "MAX_TOKENS": "length"}.get(reason.value, reason.value)
         message = SimpleNamespace(content=response.text or "")

@@ -102,6 +102,21 @@ class TestTextOnlyRequests:
 
         assert (response.choices[0].message.content, response.choices[0].finish_reason) == ("", None)
 
+    def test_refused_request_says_why(self, mocker, fake_google_client):
+        mocker.patch.object(
+            fake_google_client._client.models,
+            'generate_content',
+            return_value=types.GenerateContentResponse(
+                prompt_feedback=types.GenerateContentResponsePromptFeedback(block_reason="PROHIBITED_CONTENT")
+            ),
+        )
+
+        response = fake_google_client.chat.completions.create(
+            model="gemini-2.0-flash", messages=[{"role": "user", "content": "Test"}]
+        )
+
+        assert (response.choices[0].message.content, response.choices[0].finish_reason) == ("", "PROHIBITED_CONTENT")
+
 
 class TestMultimodalRequests:
     """Tests for multimodal (text + image) completion requests."""

@@ -151,6 +151,6 @@ class TestRequiresInitializationDecorator:
 def test_incomplete_answer(reason, error_type):
     error = IncompleteAnswer("half", reason)
 
-    assert classify_error(error) == APIError(error_type, f"The model stopped before the end of its answer: {reason}")
+    assert classify_error(error) == APIError(error_type, f"The model did not finish its answer: {reason}")
     assert "half" not in classify_error(error).message
     assert not is_retryable(error)
