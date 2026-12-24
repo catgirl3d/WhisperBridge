@@ -57,7 +57,7 @@ def from_to(source, target, text):
 def test_languages_of_the_request(provider, auto_swap, text, source, target, expected):
     config_service.update_settings({"auto_swap_en_ru": auto_swap, "system_prompt": "Be a translator."})
 
-    assert translate(text, source, target).success
+    assert translate(text, source, target).error is None
 
     assert sent_messages(provider) == [
         {"role": "system", "content": "Be a translator."},
@@ -68,7 +68,7 @@ def test_languages_of_the_request(provider, auto_swap, text, source, target, exp
 def test_text_without_letters_is_translated_from_an_unnamed_language(provider):
     config_service.update_settings({"system_prompt": "Be a translator."})
 
-    assert translate("12345 !!").success
+    assert translate("12345 !!").error is None
 
     assert sent_messages(provider) == [
         {"role": "system", "content": "Be a translator."},
@@ -99,7 +99,7 @@ def test_google_gets_the_model_from_the_settings(provider):
 
     response = translate(ENGLISH)
 
-    assert (response.success, response.translated_text) == (True, "giraffe text")
+    assert (response.translated_text, response.error) == ("giraffe text", None)
     assert "/models/gemini-own-model:generateContent" in provider.requests[0].url
 
 
@@ -111,7 +111,7 @@ def test_google_gets_the_model_from_the_settings(provider):
 def test_deepl_gets_the_bare_text_and_the_languages(provider, text, source, target, form):
     config_service.update_settings({"api_provider": "deepl", "auto_swap_en_ru": False})
 
-    assert translate(text, source, target).success
+    assert translate(text, source, target).error is None
 
     assert len(provider.requests) == 1
     assert parse_qs(provider.requests[0].body) == form
@@ -130,7 +130,7 @@ def test_answer_is_only_trimmed(provider, name, answer, expected):
 
     response = translate(ENGLISH)
 
-    assert (response.success, response.translated_text) == (True, expected)
+    assert (response.translated_text, response.error) == (expected, None)
 
 
 def test_missing_answer_is_an_empty_text(provider):
@@ -138,14 +138,14 @@ def test_missing_answer_is_an_empty_text(provider):
 
     response = translate(ENGLISH)
 
-    assert (response.success, response.translated_text) == (True, "")
+    assert (response.translated_text, response.error) == ("", None)
 
 
 @pytest.mark.parametrize("style_name, style_prompt", [(" formal ", "Make it formal."), ("Gone", "Make it plain.")])
 def test_style_request(provider, style_name, style_prompt):
     config_service.update_settings({"text_styles": STYLES})
 
-    assert style(ENGLISH, style_name).success
+    assert style(ENGLISH, style_name).error is None
 
     assert sent_messages(provider) == [
         {"role": "system", "content": f"{style_prompt}\n\n{LANGUAGE_POLICY}\n- Input language code: en. Respond in en."},
@@ -156,7 +156,7 @@ def test_style_request(provider, style_name, style_prompt):
 def test_style_request_for_text_without_letters_names_no_language(provider):
     config_service.update_settings({"text_styles": STYLES})
 
-    assert style("12345 !!").success
+    assert style("12345 !!").error is None
 
     assert sent_messages(provider) == [
         {"role": "system", "content": f"Make it formal.\n\n{LANGUAGE_POLICY}"},
@@ -169,7 +169,7 @@ def test_restyled_answer_is_only_trimmed(provider):
 
     response = style(ENGLISH)
 
-    assert (response.success, response.translated_text) == (True, '"Good day."')
+    assert (response.translated_text, response.error) == ('"Good day."', None)
 
 
 @pytest.mark.parametrize("styles, message", [
@@ -181,7 +181,7 @@ def test_unusable_style_is_an_error_without_a_request(provider, styles, message)
 
     response = style(ENGLISH)
 
-    assert (response.success, response.translated_text) == (False, "")
+    assert response.translated_text == ""
     assert response.error.message == message
     assert provider.requests == []
 
@@ -192,7 +192,6 @@ def test_missing_model_is_an_error_without_a_request(provider, request_text):
 
     response = request_text(ENGLISH)
 
-    assert response.success is False
     assert response.error.message == "No translation model is selected. Choose one in the settings."
     assert provider.requests == []
 
@@ -209,7 +208,7 @@ def test_provider_error_is_reported_in_the_response(provider, mocker, request_te
 
     response = request_text(ENGLISH)
 
-    assert (response.success, response.translated_text) == (False, "")
+    assert response.translated_text == ""
     assert response.error.error_type == error_type
 
 
@@ -278,7 +277,7 @@ def test_request_is_repeated_after_a_dropped_connection(provider, mocker, name):
 
     response = translate("zebra")
 
-    assert response.success and response.translated_text == "giraffe text"
+    assert (response.translated_text, response.error) == ("giraffe text", None)
     assert [pause.args[0] for pause in sleep.call_args_list] == [1]
 
 
@@ -302,7 +301,6 @@ def test_without_any_client_the_request_fails(provider, request_text):
 
     response = request_text(ENGLISH)
 
-    assert response.success is False
     assert "is not available" in response.error.message
     assert provider.requests == []
 
@@ -322,7 +320,7 @@ def test_answer_without_choices_is_an_empty_text(provider, name):
 
     response = translate(ENGLISH)
 
-    assert (response.success, response.translated_text) == (True, "")
+    assert (response.translated_text, response.error) == ("", None)
 
 
 @pytest.mark.parametrize("request_text", [translate, style])
@@ -334,7 +332,7 @@ def test_cut_off_answer_has_the_text_and_the_error(provider, request_text, name,
 
     response = request_text(ENGLISH)
 
-    assert (response.success, response.translated_text) == (False, "giraffe text")
+    assert response.translated_text == "giraffe text"
     assert response.error.error_type == APIErrorType.CUT_OFF
     assert len(provider.requests) == 1
 
@@ -344,7 +342,7 @@ def test_filtered_answer_is_explained(provider):
 
     response = translate(ENGLISH)
 
-    assert (response.success, response.translated_text) == (False, "giraffe text")
+    assert response.translated_text == "giraffe text"
     assert response.error.error_type == APIErrorType.UNKNOWN
     assert "content_filter" in response.error.message
     assert len(provider.requests) == 1

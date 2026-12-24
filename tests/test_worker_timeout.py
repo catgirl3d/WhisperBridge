@@ -139,7 +139,7 @@ class TestQtIntegration:
         def translate(text, **_):
             started[text].set()
             release[text].wait(5)
-            return TranslationResponse(success=True, translated_text=f"{text} translated")
+            return TranslationResponse(f"{text} translated")
 
         service = mocker.patch("whisperbridge.ui_qt.workers.get_translation_service").return_value
         service.translate_text = translate
@@ -173,7 +173,7 @@ class TestQtIntegration:
         def translate(_text, **_):
             started.set()
             release.wait(5)
-            return TranslationResponse(success=True, translated_text="old translation")
+            return TranslationResponse("old translation")
 
         service = mocker.patch("whisperbridge.ui_qt.workers.get_translation_service").return_value
         service.translate_text = translate
@@ -270,7 +270,7 @@ class TestQtIntegration:
         def blocking_translate(*_args, **_kwargs):
             started.set()
             release.wait(5)
-            return TranslationResponse(success=True, translated_text="late")
+            return TranslationResponse("late")
 
         mock_service = Mock()
         mock_service.translate_text = Mock(side_effect=blocking_translate)
@@ -543,7 +543,7 @@ class TestCaptureOcrTranslateWorker:
         """Real settings; stubs for recognition, translation and notifications."""
         config_service.update_settings({"ui_source_language": "auto", "ui_target_language": "ua"})
         translation = Mock(spec=TranslationService)
-        translation.translate_text.return_value = TranslationResponse(success=True, translated_text="translated")
+        translation.translate_text.return_value = TranslationResponse("translated")
         return SimpleNamespace(
             recognize=mocker.patch("whisperbridge.ui_qt.workers.recognize_text", return_value=OCRResult("original")),
             translation=translation,
@@ -577,7 +577,7 @@ class TestCaptureOcrTranslateWorker:
 
     def test_failed_translation_keeps_the_recognized_text(self, services):
         error = APIError(APIErrorType.TIMEOUT, "timed out")
-        services.translation.translate_text.return_value = TranslationResponse(success=False, error=error)
+        services.translation.translate_text.return_value = TranslationResponse(error=error)
 
         assert self._result(CaptureOcrTranslateWorker(object())) == ["original", "", error]
 
@@ -612,7 +612,7 @@ class TestCaptureOcrTranslateWorker:
 
         def cancel_while_running(*_args, **_kwargs):
             worker.request_cancel()
-            return TranslationResponse(success=True, translated_text="late translation")
+            return TranslationResponse("late translation")
 
         services.translation.translate_text.side_effect = cancel_while_running
 

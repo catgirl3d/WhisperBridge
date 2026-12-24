@@ -107,7 +107,7 @@ def fake_copy_translate(mocker, response):
 
 
 def test_copy_translate_hotkey_opens_a_window_with_the_result(start_app, qtbot, mocker):
-    fake_copy_translate(mocker, TranslationResponse(success=True, translated_text="привет"))
+    fake_copy_translate(mocker, TranslationResponse("привет"))
     app = start_app(copy_translate_hotkey="ctrl+shift+c", auto_copy_translated=False)  # or the real clipboard is written
 
     press(app, CTRL, SHIFT, ord("C"))
@@ -119,7 +119,7 @@ def test_copy_translate_hotkey_opens_a_window_with_the_result(start_app, qtbot, 
 
 def test_failed_copy_translate_is_named_in_the_window(start_app, qtbot, mocker):
     error = APIError(APIErrorType.TIMEOUT, "Request timed out.")
-    fake_copy_translate(mocker, TranslationResponse(success=False, translated_text="", error=error))
+    fake_copy_translate(mocker, TranslationResponse(error=error))
     app = start_app(copy_translate_hotkey="ctrl+shift+c", openai_api_key="sk-" + "a" * 48, auto_copy_translated=False)
 
     press(app, CTRL, SHIFT, ord("C"))

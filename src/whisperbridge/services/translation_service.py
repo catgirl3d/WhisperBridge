@@ -19,7 +19,6 @@ STYLE_LANGUAGE_POLICY = """Important language policy:
 
 @dataclass
 class TranslationResponse:
-    success: bool
     translated_text: str = ""
     error: Optional[APIError] = None
 
@@ -46,7 +45,7 @@ class TranslationService:
             else:
                 # DeepL takes the bare text
                 translated = self._send([{"role": "user", "content": text}], source_lang=source, target_lang=target)
-            return TranslationResponse(success=True, translated_text=translated)
+            return TranslationResponse(translated)
         except Exception as e:
             logger.error(f"Translation failed: {e}")
             return self._failed(e)
@@ -60,7 +59,7 @@ class TranslationService:
             if language:
                 system_prompt += f"\n- Input language code: {language}. Respond in {language}."
             rewritten = self._ask_model(system_prompt, f"Text to rewrite:\n{text}\n")
-            return TranslationResponse(success=True, translated_text=rewritten)
+            return TranslationResponse(rewritten)
         except Exception as e:
             logger.error(f"Styling failed: {e}")
             return self._failed(e)
@@ -112,7 +111,7 @@ class TranslationService:
     @staticmethod
     def _failed(error: Exception) -> TranslationResponse:
         text = error.text.strip() if isinstance(error, IncompleteAnswer) else ""
-        return TranslationResponse(success=False, translated_text=text, error=classify_error(error))
+        return TranslationResponse(text, classify_error(error))
 
     def _send(self, messages: list[dict], **kwargs) -> str:
         response = self._api_manager.make_translation_request(messages=messages, **kwargs)

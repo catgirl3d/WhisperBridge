@@ -71,8 +71,8 @@ def test_rejected_request_logs_the_reason_without_the_text(provider, log):
     provider.status = 401
     service = translation_module.get_translation_service()
 
-    assert not service.translate_text(f"{SOURCE} runs", "en", "ru").success
-    assert not service.style_text(f"{SOURCE} runs", "Formal").success
+    assert service.translate_text(f"{SOURCE} runs", "en", "ru").error
+    assert service.style_text(f"{SOURCE} runs", "Formal").error
     assert recognize_text(Image.new("RGB", (8, 8))).error
 
     _assert_private(log)

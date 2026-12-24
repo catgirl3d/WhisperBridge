@@ -105,8 +105,7 @@ class TestWorkers:
         mock_get_service = mocker.patch('whisperbridge.ui_qt.workers.get_translation_service')
         mock_service = Mock()
         mock_service.translate_text.return_value = TranslationResponse(
-            success=True,
-            translated_text="Привет мир",
+            "Привет мир",
         )
         mock_get_service.return_value = mock_service
 
@@ -130,8 +129,7 @@ class TestWorkers:
         mock_get_service = mocker.patch('whisperbridge.ui_qt.workers.get_translation_service')
         mock_service = Mock()
         mock_service.style_text.return_value = TranslationResponse(
-            success=True,
-            translated_text="Formal Hello",
+            "Formal Hello",
         )
         mock_get_service.return_value = mock_service
 
@@ -154,7 +152,7 @@ class TestWorkers:
 
         service = mocker.patch("whisperbridge.ui_qt.workers.get_translation_service").return_value
         getattr(service, method).return_value = TranslationResponse(
-            success=False, error=APIError(APIErrorType.QUOTA_EXCEEDED, "quota exceeded")
+            error=APIError(APIErrorType.QUOTA_EXCEEDED, "quota exceeded")
         )
         args = ("Hello", "en", "ru") if worker_name == "TranslationWorker" else ("Hello", "Formal")
         worker = getattr(workers, worker_name)(*args)

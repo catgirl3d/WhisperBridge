@@ -14,7 +14,7 @@ from whisperbridge.services.translation_service import TranslationResponse, Tran
 
 SHIFT, CTRL, ALT, C, J, F8 = 0x10, 0x11, 0x12, 0x43, 0x4A, 0x77
 NOTHING_COPIED = "Copy-translate: no text was copied"
-TRANSLATED = TranslationResponse(success=True, translated_text="привет")
+TRANSLATED = TranslationResponse("привет")
 
 
 class HotkeysStandIn:
@@ -280,7 +280,7 @@ def test_unavailable_provider_is_reported_with_the_original_text(service, transl
 
 def test_error_of_a_failed_translation_is_emitted(service, translator, results):
     error = APIError(APIErrorType.TIMEOUT, "Request timed out.")
-    translator.translate_text.return_value = TranslationResponse(success=False, translated_text="", error=error)
+    translator.translate_text.return_value = TranslationResponse(error=error)
 
     service.run()
 
@@ -322,7 +322,7 @@ def test_exception_of_the_translation_is_shown_and_does_not_break_the_next_run(s
 def test_no_user_text_gets_into_the_log(service, desktop, translator, results, loguru_caplog):
     desktop.clipboard = "previous secret"
     desktop.selection = "selected secret"
-    translator.translate_text.return_value = TranslationResponse(success=True, translated_text="translated secret")
+    translator.translate_text.return_value = TranslationResponse("translated secret")
 
     service.run()
 

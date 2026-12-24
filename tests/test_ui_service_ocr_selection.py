@@ -116,7 +116,7 @@ def test_result_of_a_worker_thread_reaches_the_user(ui, qtbot, mocker):
     from whisperbridge.ui_qt import workers
 
     translate = mocker.patch.object(workers, "get_translation_service").return_value.translate_text
-    translate.return_value = TranslationResponse(success=True, translated_text="привет")
+    translate.return_value = TranslationResponse("привет")
 
     app = _run_ocr_worker(ui, mocker)
 
