@@ -45,7 +45,7 @@ def test_each_setting_is_shown_in_its_own_control(open_dialog, shown_key):
 
 @each_control
 def test_each_change_is_saved_and_nothing_else_changes(open_dialog, key, name, read, change, old, new):
-    dialog = open_dialog({key: old})
+    dialog = open_dialog({"compact_view": True, key: old})
     before = config_service.get_settings().model_dump()
 
     change(getattr(dialog, name), new)
@@ -56,7 +56,7 @@ def test_each_change_is_saved_and_nothing_else_changes(open_dialog, key, name, r
 
 @each_control
 def test_each_control_returns_to_the_saved_value_if_saving_fails(open_dialog, mocker, key, name, read, change, old, new):
-    dialog = open_dialog({key: old})
+    dialog = open_dialog({"compact_view": True, key: old})
     before = config_service.get_settings().model_dump()
     write = mocker.patch.object(config_service, "_write_file", side_effect=OSError("disk full"))
 
@@ -65,6 +65,21 @@ def test_each_control_returns_to_the_saved_value_if_saving_fails(open_dialog, mo
     write.assert_called_once()
     assert read(getattr(dialog, name)) == old
     assert config_service.get_settings().model_dump() == before
+
+
+def test_buttons_can_be_hidden_only_in_the_compact_view(open_dialog, mocker):
+    dialog = open_dialog({"compact_view": False, "overlay_side_buttons_autohide": True})
+    autohide = dialog.autohide_buttons_checkbox
+    assert (autohide.isEnabled(), autohide.isChecked()) == (False, True)
+
+    dialog.compact_view_checkbox.click()
+    assert (autohide.isEnabled(), autohide.isChecked()) == (True, True)
+    dialog.compact_view_checkbox.click()
+    assert not autohide.isEnabled()
+
+    mocker.patch.object(config_service, "_write_file", side_effect=OSError("disk full"))
+    dialog.compact_view_checkbox.click()  # returns to the full view
+    assert not autohide.isEnabled()
 
 
 def test_view_settings_show_at_once_in_every_translator_window(qtbot):

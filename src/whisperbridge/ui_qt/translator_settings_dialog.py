@@ -40,8 +40,12 @@ class TranslatorSettingsDialog(QDialog):
         self.autohide_buttons_checkbox = _checkbox(
             "overlay_side_buttons_autohide",
             "Hide right-side buttons (show on hover)",
-            "If enabled, the narrow buttons on the right appear only on hover",
+            "In the compact view, the narrow buttons on the right appear only on hover",
         )
+        self._update_autohide()
+        # After the change is saved or taken back
+        self.compact_view_checkbox.toggled.connect(self._update_autohide)
+
         self.translator_font_size_spinbox = QSpinBox(
             minimum=TRANSLATOR_FONT_SIZE_MIN,
             maximum=TRANSLATOR_FONT_SIZE_MAX,
@@ -81,3 +85,7 @@ class TranslatorSettingsDialog(QDialog):
         layout.addWidget(display_group)
         layout.addWidget(clipboard_group)
         layout.addWidget(self.close_button, alignment=Qt.AlignmentFlag.AlignRight)
+
+    def _update_autohide(self):
+        """The full view always shows the buttons."""
+        self.autohide_buttons_checkbox.setEnabled(self.compact_view_checkbox.isChecked())
