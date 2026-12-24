@@ -2,7 +2,7 @@
 
 What users notice, newest version first. The section of a version becomes the description of its release on GitHub.
 
-## v1.2.9 (unreleased)
+## v1.2.9 — 2026-12-24
 
 - Google: added a reasoning effort setting for Gemini 3 and newer. `low` is still the default, and `medium` and `high` think longer about difficult texts.
 - The translator window keeps its text and translation when you close it and open it again.
@@ -14,6 +14,19 @@ What users notice, newest version first. The section of a version becomes the de
 - Settings: the Google vision model can be chosen from a list, like the OpenAI one.
 - Settings: a model you typed is no longer lost when you look at another provider before saving.
 - Settings: a model field can no longer be saved empty. Recognition used to fail afterwards.
+
+---
+
+- Google: додано налаштування reasoning effort для Gemini 3 і новіших. За замовчуванням і далі `low`, а `medium` і `high` довше думають над складними текстами.
+- Вікно перекладача зберігає текст і переклад, коли його закрити й відкрити знову.
+- Кнопка обміну мов вимкнена, поки джерело «Auto». Раніше вона ставила ту саму мову двічі.
+- Повторне натискання сполучення OCR під час виділення більше не починає все заново із затемненою картинкою.
+- Налаштування вигляду перекладача одразу діють на всі його відкриті вікна.
+- Мови більше не з'їжджають убік, коли вмикаєш компактний вигляд.
+- «Hide right-side buttons» можна вибрати лише в компактному вигляді. У звичайному ця галочка ніколи нічого не робила.
+- Налаштування: модель Google для розпізнавання можна вибрати зі списку, як і для OpenAI.
+- Налаштування: набрана модель більше не губиться, якщо перед збереженням заглянути до іншого провайдера.
+- Налаштування: поле моделі більше не можна зберегти порожнім. Раніше після цього ламалося розпізнавання.
 
 ## v1.2.8 — 2026-12-24
 
