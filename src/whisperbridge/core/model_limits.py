@@ -34,6 +34,8 @@ MODEL_TOKEN_LIMITS: Dict[str, int] = {
     # https://developers.openai.com/api/docs/models/gpt-5.6-luna
     "gpt-5.4-mini": 128000,
     "gpt-5.6-luna": 128000,
+    # https://developers.openai.com/api/docs/models: the same limit for every GPT-6 model
+    "gpt-6": 128000,
 
     # Legacy GPT-5 family entries retained for saved/manual model IDs
     "gpt-5": 128000,        # Official output limit (400K context window)
