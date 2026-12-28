@@ -64,7 +64,7 @@ class ModelManager:
 
         The client of a key that is only being tried out never is, so its list is not stored.
         The registry lookup and the mutation happen under one lock, so a
-        concurrent reinitialize() cannot interleave between them and let an
+        concurrent reset() cannot interleave between them and let an
         outdated result poison the reset cache.
 
         Args:
@@ -73,7 +73,7 @@ class ModelManager:
             client: The client instance that produced the result.
         """
         with self._cache_lock:
-            if self._providers.get_client(provider) is client:
+            if self._providers.is_current(client):
                 self._models_cache[provider] = models
 
     @staticmethod

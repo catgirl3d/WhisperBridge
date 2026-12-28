@@ -2,12 +2,11 @@
 Tests for APIManager class in api_manager.manager module.
 
 This module tests API manager integration functionality including:
-- Initialization and reinitialization
+- Preparing and resetting the clients
 - Request handling with retry logic
 - Translation requests
 - Vision requests
 - Response text extraction
-- Shutdown
 """
 
 import httpx
@@ -15,9 +14,11 @@ import openai
 import pytest
 from openai.types.chat import ChatCompletion
 
+from whisperbridge.core.api_manager import get_api_manager
 from whisperbridge.core.api_manager.errors import IncompleteAnswer
-from whisperbridge.core.config import Settings
+from whisperbridge.core.api_manager.manager import APIManager
 from whisperbridge.core.provider_catalog import APIProvider
+from whisperbridge.services.config_service import config_service
 
 REQUEST = httpx.Request("POST", "https://api.example.test/")
 RATE_LIMIT_ERROR = openai.RateLimitError("slow down", response=httpx.Response(429, request=REQUEST), body=None)
@@ -25,153 +26,96 @@ AUTHENTICATION_ERROR = openai.AuthenticationError("bad key", response=httpx.Resp
 
 
 # ============================================================================
-# Initialized API Manager Fixtures (Specific to this file)
+# API Manager Fixtures with a provider (Specific to this file)
 # ============================================================================
 
 @pytest.fixture
-def initialized_openai_manager(api_manager, config_openai, mock_openai_client):
-    """API manager with an initialized OpenAI provider."""
-    api_manager.initialize()
+def openai_manager(api_manager, config_openai, mock_openai_client):
+    """API manager with OpenAI selected."""
     return api_manager
 
 
 @pytest.fixture
-def initialized_google_manager(api_manager, config_google, mock_google_client):
-    """API manager with an initialized Google provider."""
-    api_manager.initialize()
+def google_manager(api_manager, config_google, mock_google_client):
+    """API manager with Google selected."""
     return api_manager
 
 
 @pytest.fixture
-def initialized_deepl_manager(api_manager, config_deepl, mock_deepl_client):
-    """API manager with an initialized DeepL provider."""
-    # mock_deepl_client.client ensures the patch is applied
-    api_manager.initialize()
+def deepl_manager(api_manager, config_deepl, mock_deepl_client):
+    """API manager with DeepL selected."""
     return api_manager
 
 
-class TestInitialization:
-    """Tests for API manager initialization."""
+KEYS = {
+    "openai_api_key": "sk-" + "a" * 48,
+    "google_api_key": "AIza" + "a" * 35,
+    "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
+}
 
-    def test_initialization_success_with_valid_keys(self, api_manager, mock_config_service, mocker):
-        """Test successful initialization with valid API keys."""
-        # Arrange
-        mock_config_service.get_setting.side_effect = lambda key: {
-            "openai_api_key": "sk-test123",
-            "google_api_key": "AIzatest123",
-            "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
-            "deepl_plan": "free",
-            "api_provider": "openai",
-            "api_timeout": 30,
-        }.get(key)
 
-        mock_openai_client = mocker.Mock()
-        mock_google_client = mocker.Mock()
-        mock_deepl_client = mocker.Mock()
+class TestPrepareAndReset:
+    """The clients and model lists follow the settings."""
 
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.openai.OpenAI",
-            return_value=mock_openai_client
+    def test_reset_forgets_the_model_list_and_takes_the_new_key(self, mocker):
+        def client_of(api_key, **kwargs):
+            client = mocker.Mock()
+            client.models.list.return_value.data = [mocker.Mock(id="gpt-5.4-mini" if api_key.endswith("a") else "gpt-5.7")]
+            return client
+
+        mocker.patch("whisperbridge.core.api_manager.providers.openai.OpenAI", side_effect=client_of)
+        config_service.update_settings({"openai_api_key": "sk-" + "a" * 48})
+        manager = APIManager(config_service)
+        assert manager.get_available_models_sync(APIProvider.OPENAI) == ["gpt-5.4-mini"]
+
+        config_service.update_settings({"openai_api_key": "sk-" + "b" * 48})
+        manager.reset()
+
+        assert manager.get_available_models_sync(APIProvider.OPENAI) == ["gpt-5.7"]
+
+    def test_prepare_client_creates_only_the_client_of_the_selected_provider(self, mocker):
+        create_client = mocker.patch("whisperbridge.core.api_manager.providers.create_client")
+        config_service.update_settings({**KEYS, "api_provider": "google"})
+
+        APIManager(config_service).prepare_client()
+
+        assert [call.args[0] for call in create_client.call_args_list] == [APIProvider.GOOGLE]
+
+    def test_prepare_client_without_a_key_does_not_raise(self, mocker):
+        create_client = mocker.patch("whisperbridge.core.api_manager.providers.create_client")
+
+        APIManager(config_service).prepare_client()
+
+        create_client.assert_not_called()
+
+    def test_prepare_client_does_not_raise_if_the_client_cannot_be_created(self, mocker):
+        create_client = mocker.patch(
+            "whisperbridge.core.api_manager.providers.create_client", side_effect=RuntimeError("no certificates")
         )
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.GoogleChatClientAdapter",
-            return_value=mock_google_client
-        )
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.DeepLClientAdapter",
-            return_value=mock_deepl_client
-        )
+        config_service.update_settings(KEYS)
 
-        # Act
-        result = api_manager.initialize()
+        APIManager(config_service).prepare_client()
 
-        # Assert
-        assert result is True
-        assert api_manager.is_initialized() is True
-        assert api_manager._providers.is_provider_available(APIProvider.OPENAI) is True
+        create_client.assert_called_once()
 
-    def test_initialization_without_keys_partial_mode(self, api_manager, mock_config_service):
-        """Test initialization without API keys (partial mode)."""
-        # Arrange
-        mock_config_service.get_setting.return_value = None
+    def test_key_of_another_provider_is_not_used(self, provider):
+        config_service.update_settings({"api_provider": "google"})
 
-        # Act
-        result = api_manager.initialize()
+        with pytest.raises(RuntimeError, match="not available"):
+            get_api_manager().make_translation_request(
+                messages=[{"role": "user", "content": "Hello"}], model_hint="gemini-2.5-flash"
+            )
 
-        # Assert
-        assert result is True  # Initialization succeeds even without keys
-        assert api_manager.is_initialized() is True
-        assert api_manager._providers.has_any_clients() is False
-
-    def test_google_provider_is_unavailable_when_only_openai_key_exists(
-        self, api_manager, mock_config_service
-    ):
-        settings = Settings(
-            api_provider="google",
-            google_api_key="",
-            openai_api_key="sk-test123",
-        )
-        mock_config_service.get_setting.side_effect = lambda key: getattr(settings, key, None)
-
-        api_manager.initialize()
-
-        assert api_manager._providers.is_provider_available(APIProvider.OPENAI) is True
-        assert api_manager._providers.is_provider_available(APIProvider.GOOGLE) is False
-
-    def test_reinitialize_clears_state(self, api_manager, mock_config_service, mocker):
-        """Test that reinitialize clears all state."""
-        # Arrange
-        mock_config_service.get_setting.side_effect = lambda key: {
-            "openai_api_key": "sk-test123",
-            "api_provider": "openai",
-            "api_timeout": 30,
-        }.get(key)
-
-        mock_openai_client = mocker.Mock()
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.openai.OpenAI",
-            return_value=mock_openai_client
-        )
-
-        # Initialize with valid provider state
-        api_manager.initialize()
-
-        # Act
-        api_manager.reinitialize()
-
-        # Assert
-        assert api_manager.is_initialized() is True
-        assert api_manager._providers.is_provider_available(APIProvider.OPENAI) is True
-        
-    def test_reinitialize_clears_model_cache(
-        self, api_manager, mock_config_service, mocker
-    ):
-        """Reinitialization must not keep models fetched for the previous credentials."""
-        mock_config_service.get_setting.side_effect = lambda key: {
-            "openai_api_key": "sk-test123",
-            "api_provider": "openai",
-            "api_timeout": 30,
-        }.get(key)
-        mocker.patch(
-            "whisperbridge.core.api_manager.providers.openai.OpenAI",
-            return_value=mocker.Mock(),
-        )
-
-        api_manager.initialize()
-        api_manager._model_manager._models_cache["openai"] = ["stale-model"]
-
-        api_manager.reinitialize()
-
-        assert api_manager._model_manager.get_cached_models("openai") is None
+        assert provider.requests == []
 
 
 class TestMakeRequestSync:
     """Tests for make_request_sync method."""
 
-    def test_make_request_sync_success(self, initialized_openai_manager):
+    def test_make_request_sync_success(self, openai_manager):
         """Test successful API request."""
         # Act
-        result = initialized_openai_manager.make_request_sync(
+        result = openai_manager.make_request_sync(
             APIProvider.OPENAI,
             model="gpt-5.4-mini",
             messages=[{"role": "user", "content": "Hello"}],
@@ -200,8 +144,6 @@ class TestMakeRequestSync:
             "whisperbridge.core.api_manager.providers.openai.OpenAI",
             return_value=mock_client
         )
-
-        api_manager.initialize()
 
         # Act
         # Note: tenancy retry will wait, so this test might take a few seconds
@@ -234,7 +176,6 @@ class TestMakeRequestSync:
             return_value=mock_client
         )
 
-        api_manager.initialize()
         mocker.patch("tenacity.nap.time.sleep")
 
         with pytest.raises(openai.RateLimitError) as caught:
@@ -263,8 +204,6 @@ class TestMakeRequestSync:
             "whisperbridge.core.api_manager.providers.openai.OpenAI",
             return_value=mock_client
         )
-
-        api_manager.initialize()
 
         # Act & Assert
         with pytest.raises(openai.AuthenticationError):
@@ -301,7 +240,6 @@ class TestMakeRequestSync:
 
         send_request = mocker.patch.object(httpx.HTTPTransport, "handle_request", autospec=True, side_effect=send)
         sleep = mocker.patch("time.sleep")
-        api_manager.initialize()
 
         with pytest.raises(expected_error):
             api_manager.make_request_sync(
@@ -317,12 +255,12 @@ class TestMakeRequestSync:
 class TestTranslationRequests:
     """Tests for make_translation_request method."""
 
-    def test_make_translation_request_openai(self, initialized_openai_manager, mock_openai_client):
+    def test_make_translation_request_openai(self, openai_manager, mock_openai_client):
         """Test translation request through OpenAI."""
         messages = [{"role": "user", "content": "Translate this"}]
 
         # Act
-        response = initialized_openai_manager.make_translation_request(
+        response = openai_manager.make_translation_request(
             messages=messages,
             model_hint="gpt-5.4-mini",
         )
@@ -331,12 +269,12 @@ class TestTranslationRequests:
         assert response is not None
         assert mock_openai_client.chat.completions.create.call_args.kwargs["model"] == "gpt-5.4-mini"
 
-    def test_make_translation_request_deepl(self, initialized_deepl_manager, mock_deepl_client):
+    def test_make_translation_request_deepl(self, deepl_manager, mock_deepl_client):
         """Test translation request through DeepL."""
         messages = [{"role": "user", "content": "Translate this"}]
 
         # Act
-        response = initialized_deepl_manager.make_translation_request(
+        response = deepl_manager.make_translation_request(
             messages=messages,
             target_lang="DE",
             source_lang="EN",
@@ -350,7 +288,7 @@ class TestTranslationRequests:
 class TestVisionRequests:
     """Tests for make_vision_request method."""
 
-    def test_make_vision_request_openai(self, initialized_openai_manager, mock_openai_client):
+    def test_make_vision_request_openai(self, openai_manager, mock_openai_client):
         """Test vision request through OpenAI."""
         messages = [
             {
@@ -363,7 +301,7 @@ class TestVisionRequests:
         ]
 
         # Act
-        response = initialized_openai_manager.make_vision_request(
+        response = openai_manager.make_vision_request(
             messages=messages,
             model_hint="gpt-5.4-mini",
         )
@@ -372,7 +310,7 @@ class TestVisionRequests:
         assert response is not None
         assert mock_openai_client.chat.completions.create.call_args.kwargs["model"] == "gpt-5.4-mini"
 
-    def test_make_vision_request_google(self, initialized_google_manager, mock_google_client):
+    def test_make_vision_request_google(self, google_manager, mock_google_client):
         """Test vision request through Google."""
         messages = [
             {
@@ -385,7 +323,7 @@ class TestVisionRequests:
         ]
 
         # Act
-        response = initialized_google_manager.make_vision_request(
+        response = google_manager.make_vision_request(
             messages=messages,
             model_hint="gemini-2.5-flash",
         )
@@ -394,7 +332,7 @@ class TestVisionRequests:
         assert response is not None
         assert mock_google_client.chat.completions.create.call_args.kwargs["model"] == "gemini-2.5-flash"
 
-    def test_make_vision_request_unsupported_provider(self, initialized_deepl_manager):
+    def test_make_vision_request_unsupported_provider(self, deepl_manager):
         """Test that vision request fails for DeepL provider."""
         messages = [
             {
@@ -408,7 +346,7 @@ class TestVisionRequests:
 
         # Act & Assert
         with pytest.raises(ValueError, match="DeepL cannot read text in images"):
-            initialized_deepl_manager.make_vision_request(
+            deepl_manager.make_vision_request(
                 messages=messages,
                 model_hint="",
             )
@@ -446,26 +384,10 @@ class TestExtractTextFromResponse:
         assert (raised.value.text, raised.value.reason) == (text, reason)
 
 
-class TestShutdown:
-    """Tests for shutdown method."""
-
-    def test_shutdown_clears_all_state(self, initialized_openai_manager):
-        """Test that shutdown clears all resources."""
-        # Add some state
-        initialized_openai_manager._model_manager._models_cache["openai"] = ["gpt-5.4-mini"]
-
-        # Act
-        initialized_openai_manager.shutdown()
-
-        # Assert
-        assert initialized_openai_manager.is_initialized() is False
-        assert initialized_openai_manager._model_manager.get_cached_models("openai") is None
-
-
 class TestGetAvailableModelsSync:
     """Tests for get_available_models_sync method."""
 
-    def test_get_available_models_sync(self, initialized_openai_manager, mock_openai_client, mocker):
+    def test_get_available_models_sync(self, openai_manager, mock_openai_client, mocker):
         """Test getting available models through sync method."""
         # Setup models response
         mock_model = mocker.Mock()
@@ -475,7 +397,7 @@ class TestGetAvailableModelsSync:
         mock_openai_client.models.list.return_value = mock_models_response
 
         # Act
-        models = initialized_openai_manager.get_available_models_sync(APIProvider.OPENAI)
+        models = openai_manager.get_available_models_sync(APIProvider.OPENAI)
 
         # Assert
         assert models == ["gpt-5.7"]
@@ -484,13 +406,7 @@ class TestGetAvailableModelsSync:
 class TestAPIManagerHelperMethods:
     """Targeted tests for APIManager helper methods."""
 
-    def test_resolve_provider_uses_config_and_client(self, api_manager, mock_config_service, mocker):
-        """Test that provider resolution uses configured provider when a client exists."""
-        api_manager._providers._clients[APIProvider.OPENAI] = mocker.Mock()
-        mock_config_service.get_setting.side_effect = lambda key: {
-            "api_provider": "openai",
-        }.get(key)
-
+    def test_resolve_provider_with_a_key(self, api_manager, config_openai):
         assert api_manager._resolve_provider() == APIProvider.OPENAI
 
     def test_resolve_provider_raises_on_invalid_provider(self, api_manager, mock_config_service):
@@ -502,10 +418,7 @@ class TestAPIManagerHelperMethods:
         with pytest.raises(RuntimeError):
             api_manager._resolve_provider()
 
-    def test_resolve_provider_raises_when_client_missing(self, api_manager, mock_config_service):
-        """Test that provider resolution fails when provider is configured but client is missing."""
-        # Ensure client is missing
-        api_manager._providers.clear()
+    def test_resolve_provider_raises_without_a_key(self, api_manager, mock_config_service):
         mock_config_service.get_setting.side_effect = lambda key: {
             "api_provider": "openai",
         }.get(key)

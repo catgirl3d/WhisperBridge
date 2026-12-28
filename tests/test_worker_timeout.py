@@ -112,10 +112,9 @@ class TestQtIntegration:
 
     # --- Worker Thread Lifecycle Tests ---
 
-    def test_closing_the_app_stops_the_request_of_the_translator_window(self, qtbot, mocker):
+    def test_closing_the_app_stops_the_request_of_the_translator_window(self, qtbot):
         from whisperbridge.ui_qt.app import QtApp
 
-        mocker.patch("whisperbridge.ui_qt.app.get_api_manager")
         app = QtApp()
         window = OverlayWindow(Mock(app=app))
         qtbot.addWidget(window)
@@ -228,10 +227,9 @@ class TestQtIntegration:
         assert overlay.view.status_label.text() == "Cancelled"
         assert overlay.view.translated_text.toPlainText() == ""
 
-    def test_qt_app_shutdown_waits_for_a_worker_that_cannot_be_cancelled(self, qapp, mocker):
+    def test_qt_app_shutdown_waits_for_a_worker_that_cannot_be_cancelled(self, qapp):
         from whisperbridge.ui_qt.app import QtApp
 
-        mocker.patch("whisperbridge.ui_qt.app.get_api_manager", return_value=Mock())
         app = QtApp()
         worker = UncancellableWorker()
         thread, _ = app.create_and_run_worker(worker, lambda: None)
@@ -241,7 +239,7 @@ class TestQtIntegration:
 
         assert thread.isFinished()
 
-    def test_qt_app_shutdown_runs_every_step_once_even_if_one_fails(self, qapp, mocker):
+    def test_qt_app_shutdown_runs_every_step_once_even_if_one_fails(self, qapp):
         from whisperbridge.ui_qt.app import QtApp
 
         steps = []
@@ -250,7 +248,6 @@ class TestQtIntegration:
             steps.append("hotkeys")
             raise RuntimeError("listener is gone")
 
-        mocker.patch("whisperbridge.ui_qt.app.get_api_manager").return_value.shutdown = lambda: steps.append("api")
         app = QtApp()
         app.services = Mock(stop_hotkeys=stop_hotkeys)
         app.services.ui_service.shutdown_ui = lambda: steps.append("windows")
@@ -258,7 +255,7 @@ class TestQtIntegration:
         app.shutdown()
         app.shutdown()
 
-        assert steps == ["hotkeys", "windows", "api"]
+        assert steps == ["hotkeys", "windows"]
 
     def test_second_click_cancels_active_request(self, qtbot, overlay, mocker):
         """Second click should cancel the active request and restore button state."""
@@ -647,7 +644,6 @@ class TestApiTestWorker:
         # Patch where the function is imported and used, not where it's defined
         mock_get_api = mocker.patch('whisperbridge.ui_qt.workers.get_api_manager')
         mock_api = Mock()
-        mock_api.is_initialized.return_value = True
         mock_api.get_available_models_sync.return_value = []
         mock_get_api.return_value = mock_api
         

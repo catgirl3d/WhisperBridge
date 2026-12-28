@@ -12,19 +12,15 @@ class TestAPIManagerIntegration:
     """Integration tests for APIManager workflows."""
 
     def test_full_translation_flow_openai(self, api_manager, config_openai, mock_openai_client):
-        """Test full cycle: init -> request -> extraction."""
-        # 1. Initialize
-        api_manager.initialize()
-        assert api_manager.is_initialized() is True
-
-        # 2. Make request
+        """Test full cycle: request -> extraction."""
+        # 1. Make request
         messages = [{"role": "user", "content": "Hello"}]
         response = api_manager.make_translation_request(
             messages=messages,
             model_hint="gpt-5.4-mini"
         )
 
-        # 3. Extract text
+        # 2. Extract text
         text = api_manager.extract_text_from_response(response)
         assert text == "Test response"
 
@@ -33,10 +29,7 @@ class TestAPIManagerIntegration:
         assert call_args.kwargs == {"model": "gpt-5.4-mini", "messages": messages}
 
     def test_full_translation_flow_google(self, api_manager, config_google, mock_google_client):
-        """Test full cycle for Google: init -> request -> extraction."""
-        api_manager.initialize()
-        assert api_manager.is_initialized() is True
-
+        """Test full cycle for Google: request -> extraction."""
         messages = [{"role": "user", "content": "Hello"}]
         response = api_manager.make_translation_request(
             messages=messages,
@@ -52,9 +45,6 @@ class TestAPIManagerIntegration:
 
     def test_full_translation_flow_deepl(self, api_manager, config_deepl, mock_deepl_client):
         """Test full cycle for DeepL with plan and params validation."""
-        api_manager.initialize()
-        assert api_manager.is_initialized() is True
-
         messages = [{"role": "user", "content": "Hello"}]
         response = api_manager.make_translation_request(
             messages=messages,
@@ -75,8 +65,8 @@ class TestAPIManagerIntegration:
         assert create_kwargs["messages"] == messages
         assert create_kwargs["target_lang"] == "DE"
 
-    def test_provider_switching_via_reinitialize(self, api_manager, mock_config_service, mocker):
-        """Test switching providers using reinitialize."""
+    def test_provider_switching_via_reset(self, api_manager, mock_config_service, mocker):
+        """Test switching providers using reset."""
         # 1. Setup OpenAI
         mock_config_service.get_setting.side_effect = lambda key: {
             "openai_api_key": "sk-test",
@@ -84,10 +74,9 @@ class TestAPIManagerIntegration:
             "api_timeout": 30,
         }.get(key)
         
-        mocker.patch("whisperbridge.core.api_manager.providers.openai.OpenAI")
-        api_manager.initialize()
-        assert api_manager._providers.is_provider_available(APIProvider.OPENAI) is True
-        assert api_manager._providers.is_provider_available(APIProvider.GOOGLE) is False
+        openai_client = mocker.patch("whisperbridge.core.api_manager.providers.openai.OpenAI").return_value
+        assert api_manager._providers.get_client(APIProvider.OPENAI) is openai_client
+        assert api_manager._providers.get_client(APIProvider.GOOGLE) is None
         
         # 2. Switch to Google
         mock_config_service.get_setting.side_effect = lambda key: {
@@ -96,15 +85,15 @@ class TestAPIManagerIntegration:
             "api_timeout": 30,
         }.get(key)
         
-        mocker.patch("whisperbridge.core.api_manager.providers.GoogleChatClientAdapter")
-        api_manager.reinitialize()
+        google_client = mocker.patch("whisperbridge.core.api_manager.providers.GoogleChatClientAdapter").return_value
+        api_manager.reset()
         
         # 3. Verify Google is active
-        assert api_manager._providers.is_provider_available(APIProvider.GOOGLE) is True
-        assert api_manager._providers.is_provider_available(APIProvider.OPENAI) is False
+        assert api_manager._providers.get_client(APIProvider.GOOGLE) is google_client
+        assert api_manager._providers.get_client(APIProvider.OPENAI) is None
 
     def test_model_cache_is_session_local(self, mock_config_service, mocker):
-        """Test that model cache is cleared when an API manager shuts down."""
+        """Test that model cache is cleared when an API manager is reset."""
         from whisperbridge.core.api_manager.manager import APIManager
 
         # 1. Session 1: Fetch and cache
@@ -116,23 +105,19 @@ class TestAPIManagerIntegration:
         mocker.patch("whisperbridge.core.api_manager.providers.openai.OpenAI", return_value=mock_client)
 
         manager1 = APIManager(mock_config_service)
-        manager1.initialize()
         models = manager1.get_available_models_sync(APIProvider.OPENAI)
         assert models == [api_model]
-        manager1.shutdown()
+        manager1.reset()
         assert manager1._model_manager.get_cached_models("openai") is None
 
         # 2. A new manager cannot reuse the previous instance's in-memory cache
         mock_client.models.list.side_effect = Exception("API Down")
         manager2 = APIManager(mock_config_service)
-        manager2.initialize()
         with pytest.raises(Exception, match="API Down"):
             manager2.get_available_models_sync(APIProvider.OPENAI)
 
     def test_concurrent_translation_requests(self, api_manager, config_openai, mock_openai_client):
         """Test handling multiple concurrent requests."""
-        api_manager.initialize()
-        
         results = []
         errors = []
         def make_call():

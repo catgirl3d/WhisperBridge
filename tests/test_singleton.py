@@ -4,9 +4,7 @@ Tests for singleton management in api_manager module.
 This module tests singleton functionality including:
 - Creating singleton on first call
 - Returning same instance on subsequent calls
-- Single initialization
 - Thread safety
-- Error handling on initialization failure
 """
 
 import threading
@@ -15,7 +13,7 @@ import time
 import pytest
 
 import whisperbridge.core.api_manager as api_manager_mod
-from whisperbridge.core.api_manager import get_api_manager, init_api_manager
+from whisperbridge.core.api_manager import get_api_manager
 
 
 @pytest.fixture
@@ -54,22 +52,6 @@ class TestGetAPIManager:
         # Assert
         assert manager1 is manager2
 
-
-class TestInitAPIManager:
-    """Tests for init_api_manager function."""
-
-    def test_init_api_manager_initializes_once(self, reset_singleton, mocker):
-        """Test that initialization happens correctly."""
-        # Note: We can't easily mock the 'initialize' method on the instance 
-        # BEFORE it's created, so we check if the manager is returned initialized
-        
-        # Act
-        manager = init_api_manager()
-
-        # Assert
-        assert manager.is_initialized() is True
-        assert api_manager_mod._api_manager is manager
-
     def test_get_api_manager_thread_safety(self, reset_singleton, mocker):
         """Concurrent callers create exactly one shared singleton instance."""
         instances = []
@@ -107,28 +89,3 @@ class TestInitAPIManager:
         assert len(instances) == 10
         assert all(inst is instances[0] for inst in instances)
         assert factory_calls == 1
-
-    def test_init_api_manager_raises_on_failure(self, reset_singleton, mocker):
-        """Test that RuntimeError is raised when initialization fails."""
-        # Patch APIManager.initialize to fail
-        mocker.patch("whisperbridge.core.api_manager.manager.APIManager.initialize", return_value=False)
-
-        # Act & Assert
-        with pytest.raises(RuntimeError, match="Failed to initialize API manager"):
-            init_api_manager()
-
-
-class TestSingletonBehavior:
-    """Tests for overall singleton behavior."""
-
-    def test_singleton_persists_across_calls(self, reset_singleton):
-        """Test that singleton instance persists across multiple calls."""
-        # Act
-        manager1 = get_api_manager()
-        manager2 = get_api_manager()
-        manager3 = get_api_manager()
-
-        # Assert
-        assert manager1 is manager2
-        assert manager2 is manager3
-        assert manager1 is manager3

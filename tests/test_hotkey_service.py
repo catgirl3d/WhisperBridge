@@ -200,7 +200,7 @@ def test_hotkey_set_after_a_start_without_hotkeys_works_without_a_restart(ui, mo
     from whisperbridge.services import app_services
 
     mocker.patch.object(app_services, "UIService", return_value=ui)
-    mocker.patch.object(app_services, "init_api_manager")
+    mocker.patch.object(app_services, "get_api_manager")
     listeners = []
 
     def new_listener(**_):

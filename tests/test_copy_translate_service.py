@@ -275,7 +275,6 @@ def test_missing_api_key_is_reported_with_the_original_text(desktop, hotkeys, no
 
     monkeypatch.setattr(api_manager, "_api_manager", None)  # a fresh manager that knows no key
     monkeypatch.setattr(translation_service, "_translation_service", None)
-    api_manager.init_api_manager()
     service = copy_translate_service.CopyTranslateService(hotkeys)
     service.result_ready.connect(lambda *result: results.append(result))
 

@@ -22,6 +22,7 @@ def mock_provider_registry(mocker):
     """Create a mock ProviderRegistry for testing."""
     registry = mocker.Mock()
     registry.get_client = mocker.Mock(return_value=None)
+    registry.is_current = lambda client: client is registry.get_client.return_value
     return registry
 
 
@@ -192,6 +193,14 @@ class TestGetAvailableModels:
         assert key in request.headers.get("authorization", request.headers.get("x-goog-api-key"))
         assert request.extensions["timeout"]["read"] == 10
 
+    def test_listing_with_a_typed_key_creates_no_client_of_the_saved_key(self, model_manager, mock_provider_registry, mocker):
+        create = mocker.patch("whisperbridge.core.api_manager.models.create_client")
+        create.return_value.models.list.return_value.data = [mocker.Mock(id="gpt-5.4-mini")]
+
+        assert model_manager.get_available_models(APIProvider.OPENAI, temp_api_key="sk-typed") == ["gpt-5.4-mini"]
+
+        mock_provider_registry.get_client.assert_not_called()
+
     def test_get_available_models_without_a_client(self, model_manager):
         """Without a client the cached list is not used either."""
         # Arrange
@@ -276,7 +285,7 @@ class TestCredentialChangeGuard:
     def test_result_from_old_client_is_not_cached_after_rebind(
         self, model_manager, mock_provider_registry, mocker
     ):
-        """A fetch racing a reinitialize must not poison the reset cache."""
+        """A fetch racing a reset must not poison the reset cache."""
         mock_client = mocker.Mock()
         response = mocker.Mock()
         response.data = [mocker.Mock(id="gpt-5.4-mini")]

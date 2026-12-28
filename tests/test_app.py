@@ -29,8 +29,7 @@ def start_app(qtbot, mocker, monkeypatch):
     messages = []
     monkeypatch.setattr(notification_service, "_notification_service", None)
     mocker.patch.object(hotkey_service.keyboard, "Listener")
-    mocker.patch.object(app_services, "init_api_manager")
-    mocker.patch.object(app_module, "get_api_manager")
+    mocker.patch.object(app_services, "get_api_manager")
     mocker.patch.object(app_module, "ThemeService")  # it would restyle the QApplication shared by all tests
     mocker.patch.object(QSystemTrayIcon, "show")
     mocker.patch.object(QSystemTrayIcon, "isSystemTrayAvailable", return_value=True)
@@ -68,6 +67,27 @@ def press(app, *keys):
 def is_open(app, window="main"):
     windows = app.services.ui_service.overlay_windows
     return window in windows and windows[window].isVisible()
+
+
+def test_start_does_not_wait_for_the_api_client(start_app):
+    entered, release, returned = threading.Event(), threading.Event(), threading.Event()
+    threads = []
+
+    def prepare():
+        threads.append(threading.current_thread())
+        entered.set()
+        release.wait(5)
+        returned.set()
+
+    app_services.get_api_manager.return_value.prepare_client.side_effect = prepare
+    try:
+        start_app()
+
+        assert entered.wait(2)
+        assert not returned.is_set()
+        assert threads[0] is not threading.current_thread()
+    finally:
+        release.set()
 
 
 def test_window_hotkey_shows_and_hides_the_translator_and_can_be_changed(start_app, qtbot):

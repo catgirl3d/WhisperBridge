@@ -22,7 +22,7 @@ KEYRING_SERVICE = "whisperbridge"
 API_KEY_FIELDS = tuple(f"{provider}_api_key" for provider in get_supported_provider_values())
 
 # API clients capture these values when they are created
-API_CLIENT_FIELDS = {"api_provider", "api_timeout", "deepl_plan", *API_KEY_FIELDS}
+API_CLIENT_FIELDS = {"api_timeout", "deepl_plan", *API_KEY_FIELDS}
 
 
 class SettingsObserver:
@@ -86,7 +86,7 @@ class ConfigService:
         if API_CLIENT_FIELDS.intersection(changed):
             from ..core.api_manager import get_api_manager  # circular import
 
-            get_api_manager().reinitialize()
+            get_api_manager().reset()
 
         if "log_level" in changed:
             from ..core.logger import setup_logging  # circular import

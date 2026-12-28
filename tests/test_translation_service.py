@@ -9,7 +9,6 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from whisperbridge.core.api_manager import get_api_manager
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.translation_service import get_translation_service
@@ -95,7 +94,6 @@ def test_google_gets_the_model_from_the_settings(provider):
     config_service.update_settings({
         "api_provider": "google", "google_api_key": "AIza" + "x" * 35, "google_model": "gemini-own-model",
     })
-    get_api_manager().reinitialize()
 
     response = translate(ENGLISH)
 
@@ -107,7 +105,6 @@ def test_google_gets_the_model_from_the_settings(provider):
 def test_length_of_the_answer_is_left_to_the_model(provider, name):
     """A limit counts the reasoning too: with ours, answers of new models came back cut."""
     config_service.update_settings({"api_provider": name, "google_api_key": "AQ." + "a" * 50})
-    get_api_manager().reinitialize()
 
     assert translate(ENGLISH).error is None
 
@@ -129,7 +126,6 @@ def test_chosen_reasoning_effort_is_sent(provider, name, chosen, sent):
         "api_provider": name, "google_api_key": "AQ." + "a" * 50, "google_model": "gemini-4-neon",
         f"{name}_reasoning_effort": chosen, f"{other}_reasoning_effort": "medium",
     })
-    get_api_manager().reinitialize()
 
     assert translate(ENGLISH).error is None
 
@@ -270,7 +266,6 @@ def test_error_is_recognized_by_its_status_and_code(provider, mocker, name, stat
     """The errors are made by the real libraries. The words in them mean nothing."""
     mocker.patch("time.sleep")
     config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35 if name == "google" else None})
-    get_api_manager().reinitialize()
     provider.status, provider.error = status, error
 
     response = translate(ENGLISH)
@@ -286,7 +281,6 @@ def test_error_is_recognized_by_its_status_and_code(provider, mocker, name, stat
 ])
 def test_error_of_the_real_library_is_readable(provider, mocker, name, reply, message):
     config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35 if name == "google" else None})
-    get_api_manager().reinitialize()
     mocker.patch.object(
         httpx.HTTPTransport, "handle_request", autospec=True,
         side_effect=lambda _transport, request: httpx.Response(403, request=request, **reply),
@@ -298,7 +292,6 @@ def test_error_of_the_real_library_is_readable(provider, mocker, name, reply, me
 @pytest.mark.parametrize("name", ["google", "deepl"])
 def test_request_is_repeated_after_a_dropped_connection(provider, mocker, name):
     config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35})
-    get_api_manager().reinitialize()
     answer = httpx.HTTPTransport.handle_request
     errors = [httpx.RemoteProtocolError("Server disconnected without sending a response.")]
 
@@ -320,7 +313,6 @@ def test_request_is_repeated_after_a_dropped_connection(provider, mocker, name):
 def test_log_names_the_reason_of_a_failed_connection(provider, mocker, loguru_caplog, name):
     """The error of the OpenAI library itself says only "Connection error."."""
     config_service.update_settings({"api_provider": name, "google_api_key": "AIza" + "a" * 35 if name == "google" else None})
-    get_api_manager().reinitialize()
     reason = "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"
     mocker.patch.object(httpx.HTTPTransport, "handle_request", side_effect=httpx.ConnectError(reason))
     mocker.patch("time.sleep")
@@ -332,7 +324,6 @@ def test_log_names_the_reason_of_a_failed_connection(provider, mocker, loguru_ca
 @pytest.mark.parametrize("request_text", [translate, style])
 def test_without_any_client_the_request_fails(provider, request_text):
     config_service.update_settings({"openai_api_key": None, "google_api_key": None, "deepl_api_key": None})
-    get_api_manager().reinitialize()
 
     response = request_text(ENGLISH)
 
@@ -344,7 +335,6 @@ def use_google():
     config_service.update_settings({
         "api_provider": "google", "google_api_key": "AIza" + "x" * 35, "google_model": "gemini-own-model",
     })
-    get_api_manager().reinitialize()
 
 
 @pytest.mark.parametrize("name", ["openai", "google"])

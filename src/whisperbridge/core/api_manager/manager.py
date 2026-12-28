@@ -5,7 +5,6 @@ This module provides the APIManager class which coordinates all components
 of the API management system.
 """
 
-import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -18,7 +17,7 @@ from tenacity import (
 )
 
 from ...services.config_service import ConfigService
-from .errors import IncompleteAnswer, classify_error, is_retryable, requires_initialization
+from .errors import IncompleteAnswer, classify_error, is_retryable
 from .models import ModelManager
 from .providers import ProviderRegistry
 from ..provider_catalog import APIProvider
@@ -40,62 +39,22 @@ class APIManager:
             config_service: The application's configuration service.
         """
         self.config_service = config_service
-        self._lock = threading.RLock()
-        self._is_initialized = False
 
         # Initialize components
         self._providers = ProviderRegistry(config_service)
         self._model_manager = ModelManager(self._providers)
 
-    def initialize(self) -> bool:
-        """
-        Initialize API manager with configured providers.
+    def prepare_client(self) -> None:
+        """Create the client of the selected provider before the first request needs it. Meant for a background thread."""
+        try:
+            self._providers.get_client(self._resolve_provider())
+        except Exception as e:
+            logger.warning(f"The API client is not prepared: {e}")  # the user will see the reason with the first request
 
-        Returns:
-            True if initialization succeeded, False otherwise.
-        """
-        with self._lock:
-            success = False
-            try:
-                self._providers.initialize_all()
-                success = True
-            except Exception as e:
-                logger.error(f"Failed to initialize API providers: {e}")
-
-            # Always finalize to allow offline/partial functionality
-            self._finalize_initialization()
-
-        return success
-
-    def reinitialize(self) -> bool:
-        """
-        Reinitialize API manager using the latest configuration values.
-
-        Clears existing clients, then re-runs the standard initialization workflow
-        so the manager picks up refreshed credentials or provider settings. Model
-        cache is cleared to ensure fresh API calls with new credentials.
-
-        Returns:
-            True if reinitialization succeeded, False otherwise.
-        """
-        logger.info("Reinitializing API manager with updated settings")
-        self.shutdown()
-        return self.initialize()
-
-    def _finalize_initialization(self) -> None:
-        """Finalize initialization with consistent status setting."""
-        # Allow initialization even without API clients
-        # The app can still run OCR and other features
-        self._is_initialized = True
-
-        if self._providers.has_any_clients():
-            logger.info("API manager initialized successfully with clients")
-        else:
-            logger.info("API manager initialized (no API clients - translation features disabled)")
-
-    def is_initialized(self) -> bool:
-        """Check if API manager is initialized."""
-        return self._is_initialized
+    def reset(self) -> None:
+        """Forget the clients and the model lists: the settings they belong to have changed."""
+        self._providers.clear()
+        self._model_manager.clear_cached_models()
 
     def _resolve_provider(self) -> APIProvider:
         """
@@ -113,7 +72,7 @@ class APIManager:
         except ValueError:
             raise RuntimeError(f"Invalid API provider '{resolved_name}' configured in settings.")
 
-        if not self._providers.is_provider_available(selected_provider):
+        if not self._providers.has_key(selected_provider):
             raise RuntimeError(
                 f"The configured API provider '{resolved_name}' is not available. "
                 "Please check your API key in the settings."
@@ -129,7 +88,6 @@ class APIManager:
             raise ValueError(missing_message)
         return model
 
-    @requires_initialization
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(),  # 1 s, then 2 s: the user is waiting
@@ -167,7 +125,6 @@ class APIManager:
             logger.error(f"API request failed: {api_error.error_type.value} - {api_error.message}")
             raise
 
-    @requires_initialization
     def make_translation_request(
         self,
         messages: List[Dict[str, Any]],
@@ -201,7 +158,6 @@ class APIManager:
 
         return self.make_request_sync(selected_provider, **api_params)
 
-    @requires_initialization
     def make_vision_request(self, messages: List[Dict[str, Any]], model_hint: str) -> Any:
         """
         Makes a vision request using the configured provider for multimodal content.
@@ -240,7 +196,6 @@ class APIManager:
             raise IncompleteAnswer(text, choice.finish_reason)
         return text
 
-    @requires_initialization
     def get_available_models_sync(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> List[str]:
         """
         Get list of available models from API provider.
@@ -254,14 +209,6 @@ class APIManager:
             The models to choose from.
         """
         return self._model_manager.get_available_models(provider, temp_api_key)
-
-    def shutdown(self) -> None:
-        """Shutdown API manager and cleanup resources."""
-        with self._lock:
-            self._providers.clear()
-            self._model_manager.clear_cached_models()
-            self._is_initialized = False
-            logger.info("API manager shutdown")
 
 
 __all__ = [

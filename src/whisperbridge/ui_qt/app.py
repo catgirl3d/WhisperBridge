@@ -12,7 +12,6 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from ..core.api_manager import get_api_manager
 from ..core.updater import RESTART_EXIT_CODE
 from ..core.version import __version__
 from ..services.app_services import AppServices
@@ -157,9 +156,7 @@ class QtApp(QObject, SettingsObserver):
                 logger.warning(f"Worker thread {type(worker).__name__} did not stop during shutdown")
 
         # One failed step must not skip the others
-        steps = [get_api_manager().shutdown]  # provider clients hold HTTP connection pools
-        if self.services:
-            steps = [self.services.stop_hotkeys, self.services.ui_service.shutdown_ui, *steps]
+        steps = [self.services.stop_hotkeys, self.services.ui_service.shutdown_ui] if self.services else []
         for step in steps:
             try:
                 step()

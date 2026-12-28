@@ -169,13 +169,12 @@ def provider(monkeypatch):
     monkeypatch.setattr(ssl, "create_default_context", _shared_ssl_context)  # 0.5 s for every new client
     monkeypatch.setattr(api_manager_module, "_api_manager", None)
     monkeypatch.setattr(translation_module, "_translation_service", None)
-    # No Google key: its client is slow to create, a test that needs it sets one
+    # No Google key: a test that needs it sets one
     config_service.update_settings({
         "api_provider": "openai",
         "openai_api_key": "sk-" + "a" * 48,
         "deepl_api_key": "12345678-1234-1234-1234-123456789012:fx",
     })
-    api_manager_module.init_api_manager()
     return fake
 
 

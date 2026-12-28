@@ -7,7 +7,6 @@ This module tests error classification functionality including:
 - OpenAI quota errors, told apart from rate limits by their code
 - Words of the provider, or the HTTP status if it sent none
 - Error without a text named by its class
-- requires_initialization decorator
 """
 
 import httpx
@@ -20,7 +19,6 @@ from whisperbridge.core.api_manager.errors import (
     IncompleteAnswer,
     classify_error,
     is_retryable,
-    requires_initialization,
 )
 
 
@@ -98,53 +96,6 @@ def test_reply_without_words_is_named_by_its_status(reply):
 
 def test_status_may_have_no_name():
     assert classify_error(http_error(456, text="")).message == "HTTP 456"
-
-
-class TestRequiresInitializationDecorator:
-    """Tests for requires_initialization decorator."""
-
-    def test_requires_initialization_decorator_blocks_uninitialized(self):
-        """Test that decorator blocks calls when not initialized."""
-        # Arrange
-        class TestClass:
-            def __init__(self):
-                self._initialized = False
-
-            @requires_initialization
-            def test_method(self):
-                return "success"
-
-            def is_initialized(self):
-                return self._initialized
-
-        obj = TestClass()
-
-        # Act & Assert
-        with pytest.raises(RuntimeError, match="API manager not initialized"):
-            obj.test_method()
-
-    def test_requires_initialization_decorator_allows_initialized(self):
-        """Test that decorator allows calls after initialization."""
-        # Arrange
-        class TestClass:
-            def __init__(self):
-                self._initialized = False
-
-            @requires_initialization
-            def test_method(self):
-                return "success"
-
-            def is_initialized(self):
-                return self._initialized
-
-        obj = TestClass()
-        obj._initialized = True
-
-        # Act
-        result = obj.test_method()
-
-        # Assert
-        assert result == "success"
 
 
 @pytest.mark.parametrize("reason, error_type", [("length", APIErrorType.CUT_OFF), ("content_filter", APIErrorType.UNKNOWN)])

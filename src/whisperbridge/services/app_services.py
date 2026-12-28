@@ -2,12 +2,13 @@
 Creates the application services and connects them to each other.
 """
 
+import threading
 from typing import Callable, Optional
 
 from loguru import logger
 from PySide6.QtCore import QObject, Slot
 
-from ..core.api_manager import init_api_manager
+from ..core.api_manager import get_api_manager
 from ..core.api_manager.errors import APIError
 from .config_service import config_service
 from .copy_translate_service import CopyTranslateService
@@ -44,11 +45,8 @@ class AppServices(QObject):
         self.copy_translate_service.result_ready.connect(self.on_copy_translate_result)
         self.reload_hotkeys()
 
-        # The app is usable without API clients: a key can be entered in the settings
-        try:
-            init_api_manager()
-        except Exception:
-            logger.exception("Failed to initialize the API manager")
+        # In the background: neither the start of the app nor the first translation should wait for it
+        threading.Thread(target=get_api_manager().prepare_client, daemon=True).start()
 
     def reload_hotkeys(self):
         """Register the hotkeys from the settings and (re)start listening."""

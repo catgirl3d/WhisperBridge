@@ -2,6 +2,11 @@
 
 What users notice, newest version first. The section of a version becomes the description of its release on GitHub.
 
+## v1.2.10 (unreleased)
+
+- The app is ready about two seconds sooner after the start: it connects only to the provider you use, and does it in the background.
+- Saving the API settings no longer freezes the window for a second or two.
+
 ## v1.2.9 — 2026-12-24
 
 - Google: added a reasoning effort setting for Gemini 3 and newer. `low` is still the default, and `medium` and `high` think longer about difficult texts.

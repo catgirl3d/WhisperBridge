@@ -241,16 +241,16 @@ def test_failing_observer_does_not_affect_the_others():
 @pytest.mark.parametrize(
     "updates, expected_calls",
     [
-        ({"api_provider": "google"}, 1),
+        ({"api_provider": "google"}, 0),  # the clients of all providers stay
         ({"openai_api_key": "sk-new", "deepl_plan": "pro", "api_timeout": 45}, 1),  # once per save, not per field
         ({"api_timeout": 45}, 1),  # clients keep the timeout they were created with
         ({"theme": "dark"}, 0),
     ],
 )
-def test_api_clients_are_recreated_only_when_their_settings_change(api_manager, updates, expected_calls):
+def test_api_clients_are_reset_only_when_their_settings_change(api_manager, updates, expected_calls):
     assert ConfigService().update_settings(updates)
 
-    assert api_manager.reinitialize.call_count == expected_calls
+    assert api_manager.reset.call_count == expected_calls
 
 
 def test_config_directory_is_created_on_demand():

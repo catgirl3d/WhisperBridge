@@ -109,8 +109,6 @@ class ApiTestWorker(QObject):
                 error = ""
             else:
                 api_manager = get_api_manager()
-                if not api_manager.is_initialized():
-                    api_manager.initialize()
                 models = api_manager.get_available_models_sync(
                     provider=APIProvider(self.provider), temp_api_key=self.api_key
                 )
@@ -139,8 +137,6 @@ class ModelListWorker(QObject):
         """Fetch models and emit the result with its request metadata."""
         try:
             api_manager = get_api_manager()
-            if not api_manager.is_initialized():
-                api_manager.initialize()
             models = api_manager.get_available_models_sync(
                 provider=APIProvider(self.provider),
                 temp_api_key=self.temp_api_key,

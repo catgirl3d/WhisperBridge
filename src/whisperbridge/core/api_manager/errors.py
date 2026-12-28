@@ -4,7 +4,6 @@ Error handling for the API Manager package.
 This module contains:
 - APIErrorType enum for categorizing errors
 - APIError dataclass for error information
-- requires_initialization decorator
 - IncompleteAnswer exception for an answer the model did not finish
 - classify_error function for error classification
 - is_retryable function for the retry decision
@@ -12,7 +11,6 @@ This module contains:
 
 from dataclasses import dataclass
 from enum import Enum
-from functools import wraps
 
 import httpx
 import openai
@@ -45,17 +43,6 @@ class IncompleteAnswer(Exception):
         super().__init__(f"The model did not finish its answer: {reason}")
         self.text = text
         self.reason = reason
-
-
-def requires_initialization(func):
-    """Decorator to ensure API manager is initialized before method execution."""
-    @wraps(func)
-    def sync_wrapper(self, *args, **kwargs):
-        if not self.is_initialized():
-            raise RuntimeError("API manager not initialized")
-        return func(self, *args, **kwargs)
-
-    return sync_wrapper
 
 
 # OpenAI sends them with status 429, the same as for too many requests:
@@ -131,7 +118,6 @@ __all__ = [
     "APIErrorType",
     "APIError",
     "IncompleteAnswer",
-    "requires_initialization",
     "classify_error",
     "is_retryable",
 ]

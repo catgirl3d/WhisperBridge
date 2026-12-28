@@ -10,7 +10,6 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from whisperbridge.core.api_manager import get_api_manager
 from whisperbridge.core.api_manager.errors import APIError, APIErrorType
 from whisperbridge.services.config_service import config_service
 from whisperbridge.services.ocr_service import recognize_text
@@ -83,7 +82,6 @@ def test_google_gets_the_vision_model_from_the_settings(provider):
     config_service.update_settings({
         "api_provider": "google", "google_api_key": "AIza" + "x" * 35, "google_vision_model": "gemini-own-vision",
     })
-    get_api_manager().reinitialize()
 
     assert recognize(screenshot()) == ("giraffe text", None)
     assert "/models/gemini-own-vision:generateContent" in provider.requests[0].url
@@ -93,7 +91,6 @@ def test_google_gets_the_vision_model_from_the_settings(provider):
 def test_length_of_the_answer_is_left_to_the_model(provider, name):
     """A limit counts the reasoning too: with ours, answers of new models came back cut."""
     config_service.update_settings({"api_provider": name, "google_api_key": "AQ." + "a" * 50})
-    get_api_manager().reinitialize()
 
     assert recognize(screenshot()) == ("giraffe text", None)
 
@@ -106,7 +103,6 @@ def test_chosen_reasoning_effort_is_only_for_text(provider, name, sent):
         "api_provider": name, "google_api_key": "AQ." + "a" * 50, "google_vision_model": "gemini-4-neon",
         "openai_reasoning_effort": "high", "google_reasoning_effort": "high",
     })
-    get_api_manager().reinitialize()
 
     assert recognize(screenshot()) == ("giraffe text", None)
 
@@ -167,7 +163,6 @@ def test_missing_vision_model_is_an_error_without_a_request(provider):
 
 def test_without_any_client_the_recognition_fails(provider):
     config_service.update_settings({"openai_api_key": None, "google_api_key": None, "deepl_api_key": None})
-    get_api_manager().reinitialize()
 
     text, error = recognize(screenshot())
 

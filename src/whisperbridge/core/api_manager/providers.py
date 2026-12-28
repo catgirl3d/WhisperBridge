@@ -1,5 +1,6 @@
 """Clients of the API providers."""
 
+import threading
 from typing import Any, Dict, Optional
 
 import openai
@@ -20,72 +21,42 @@ def create_client(provider: APIProvider, api_key: str, timeout: int, deepl_plan:
 
 
 class ProviderRegistry:
-    """Clients of the providers that have an API key in the settings."""
+    """Clients of the providers that have an API key in the settings.
+
+    A client is created when it is first needed, because that takes up to 3 seconds.
+    """
 
     def __init__(self, config_service):
         self._clients: Dict[APIProvider, Any] = {}
         self._config = config_service
+        self._creating = threading.Lock()  # requests that come at once must share one client
 
-    def initialize_all(self) -> None:
-        """Create the clients of all providers, so that switching between them needs no restart."""
-        for provider in APIProvider:
-            self._initialize(provider)
-
-    def _initialize(self, provider: APIProvider) -> None:
+    def has_key(self, provider: APIProvider) -> bool:
+        """Whether the settings have a key of this provider."""
         api_key = self._config.get_setting(f"{provider.value}_api_key")
-        if not api_key:
-            logger.info(f"{provider.label} API key is not set")
-            return
-        if not provider.accepts_key(api_key):
-            logger.error(f"Invalid {provider.label} API key format")
-            return
-        try:
-            self._clients[provider] = create_client(
-                provider,
-                api_key,
-                timeout=self._config.get_setting("api_timeout"),
-                deepl_plan=self._config.get_setting("deepl_plan"),
-            )
-            logger.info(f"{provider.label} client initialized")
-        except Exception as e:
-            logger.error(f"Failed to create the {provider.label} client: {e}")
+        return bool(api_key) and provider.accepts_key(api_key)
 
     def get_client(self, provider: APIProvider) -> Optional[Any]:
-        """
-        Get the client for a specific provider.
+        """The client of the provider, None if there is no key. Raises the error of the library if it cannot be created."""
+        with self._creating:
+            clients = self._clients  # taken before the key is read: a client of an old key must not get into the dict after clear()
+            if provider not in clients and self.has_key(provider):
+                clients[provider] = create_client(
+                    provider,
+                    self._config.get_setting(f"{provider.value}_api_key"),
+                    timeout=self._config.get_setting("api_timeout"),
+                    deepl_plan=self._config.get_setting("deepl_plan"),
+                )
+                logger.info(f"{provider.label} client created")
+            return clients.get(provider)
 
-        Args:
-            provider: The API provider to get the client for.
-
-        Returns:
-            The provider client if available, None otherwise.
-        """
-        return self._clients.get(provider)
-
-    def is_provider_available(self, provider: APIProvider) -> bool:
-        """
-        Check if a provider is available.
-
-        Args:
-            provider: The API provider to check.
-
-        Returns:
-            True if the provider has an initialized client, False otherwise.
-        """
-        return provider in self._clients
-
-    def has_any_clients(self) -> bool:
-        """
-        Check if any API clients are configured.
-
-        Returns:
-            True if at least one provider has an initialized client, False otherwise.
-        """
-        return bool(self._clients)
+    def is_current(self, client: Any) -> bool:
+        """Whether this client belongs to the current settings."""
+        return client in self._clients.values()
 
     def clear(self) -> None:
-        """Clear all registered providers."""
-        self._clients.clear()
+        """Forget the clients. Does not wait for one that is being created: the main thread calls this."""
+        self._clients = {}
 
 
 __all__ = [

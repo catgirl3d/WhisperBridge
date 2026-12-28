@@ -18,7 +18,6 @@ class TestWorkers:
         """ModelListWorker emits the models and the request number."""
         mock_get_api = mocker.patch("whisperbridge.ui_qt.workers.get_api_manager")
         mock_api = Mock()
-        mock_api.is_initialized.return_value = True
         mock_api.get_available_models_sync.return_value = ["gpt-5.4-mini"]
         mock_get_api.return_value = mock_api
 
@@ -38,7 +37,6 @@ class TestWorkers:
         """ModelListWorker converts a failed fetch into an empty error result."""
         mock_get_api = mocker.patch("whisperbridge.ui_qt.workers.get_api_manager")
         mock_api = Mock()
-        mock_api.is_initialized.return_value = True
         mock_api.get_available_models_sync.side_effect = RuntimeError("API down")
         mock_get_api.return_value = mock_api
 
@@ -54,7 +52,6 @@ class TestWorkers:
         """ModelListWorker says that there are no models."""
         mock_get_api = mocker.patch("whisperbridge.ui_qt.workers.get_api_manager")
         mock_api = Mock()
-        mock_api.is_initialized.return_value = True
         mock_api.get_available_models_sync.return_value = []
         mock_get_api.return_value = mock_api
 
@@ -70,7 +67,6 @@ class TestWorkers:
         """Test ApiTestWorker emits finished on success."""
         mock_get_api = mocker.patch('whisperbridge.ui_qt.workers.get_api_manager')
         mock_api = Mock()
-        mock_api.is_initialized.return_value = True
         mock_api.get_available_models_sync.return_value = ['gpt-5.4-mini']
         mock_get_api.return_value = mock_api
 

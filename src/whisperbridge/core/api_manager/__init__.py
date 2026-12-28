@@ -33,28 +33,7 @@ def get_api_manager() -> APIManager:
         return _api_manager
 
 
-def init_api_manager() -> APIManager:
-    """
-    Initialize and return the global APIManager instance.
-
-    This function retrieves the global APIManager instance and initializes it if it
-    hasn't been already. Uses the global config_service instance internally.
-
-    Returns:
-        The initialized APIManager instance.
-
-    Raises:
-        RuntimeError: If initialization fails.
-    """
-    manager = get_api_manager()
-    if not manager.is_initialized():
-        if not manager.initialize():
-            raise RuntimeError("Failed to initialize API manager")
-    return manager
-
-
 __all__ = [
     "APIManager",
     "get_api_manager",
-    "init_api_manager",
 ]
