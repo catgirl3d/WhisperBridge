@@ -16,6 +16,7 @@ from whisperbridge.services.translation_service import get_translation_service
 ENGLISH = "the cat is on the table"
 RUSSIAN = "это был хороший день, но мы устали"
 UKRAINIAN = "дякую, це дуже гарно"
+NO_LETTERS = "12345 !!"
 
 STYLES = [{"name": "Plain", "prompt": "Make it plain."}, {"name": "Formal", "prompt": "Make it formal."}]
 LANGUAGE_POLICY = (
@@ -39,46 +40,47 @@ def sent_messages(provider):
     return json.loads(provider.requests[0].body)["messages"]
 
 
-def from_to(source, target, text):
-    return (
-        f"Translate the following text from {source} to {target}.\n"
-        f"Return only the translated text.\n\nText to translate:\n{text}\n"
-    )
+def prompt(task, text):
+    return f"{task}\nReturn only the translated text.\n\nText to translate:\n{text}\n"
 
 
-@pytest.mark.parametrize("auto_swap, text, source, target, expected", [
-    (True, ENGLISH, "auto", "de", ("en", "ru")),
-    (True, RUSSIAN, "en", "de", ("ru", "en")),
-    (True, UKRAINIAN, "auto", "de", ("ua", "de")),
-    (False, ENGLISH, "auto", "de", ("en", "de")),
-    (False, RUSSIAN, "en", "de", ("en", "de")),
+TO_RUSSIAN = "Translate the following text to Russian."
+TO_ENGLISH = "Translate the following text to English."
+MODEL_CHOOSES = (
+    "Translate the following text into Russian if it is mostly in English, "
+    "or into English if it is mostly in any other language."
+)
+AUTO_TO_GERMAN = (
+    "Translate the following text to German.\n"
+    "If the source language is already German, return the original text unchanged."
+)
+
+
+@pytest.mark.parametrize("auto_swap, text, source, target, task", [
+    (True, ENGLISH, "ua", "de", TO_RUSSIAN),
+    (True, "Das Wetter ist heute schön", "auto", "de", TO_RUSSIAN),
+    (True, "今天天气很好", "auto", "de", TO_RUSSIAN),
+    (True, NO_LETTERS, "ua", "de", TO_RUSSIAN),
+    (True, RUSSIAN, "ua", "de", TO_ENGLISH),
+    (True, UKRAINIAN, "auto", "de", TO_ENGLISH),
+    (True, "Є її?", "auto", "de", TO_ENGLISH),
+    (True, "Скинь log файла", "ua", "de", MODEL_CHOOSES),
+    (True, "Привет means hi", "auto", "de", MODEL_CHOOSES),
+    (False, ENGLISH, "auto", "de", AUTO_TO_GERMAN),
+    (False, RUSSIAN, "auto", "de", AUTO_TO_GERMAN),
+    (False, "Скинь log файла", "auto", "de", AUTO_TO_GERMAN),
+    (False, NO_LETTERS, "auto", "de", AUTO_TO_GERMAN),
+    (False, RUSSIAN, "en", "de", "Translate the following text from English to German."),
+    (False, ENGLISH, "en", "ua", "Translate the following text from English to Ukrainian."),
 ])
-def test_languages_of_the_request(provider, auto_swap, text, source, target, expected):
+def test_languages_of_the_request(provider, auto_swap, text, source, target, task):
     config_service.update_settings({"auto_swap_en_ru": auto_swap, "system_prompt": "Be a translator."})
 
     assert translate(text, source, target).error is None
 
     assert sent_messages(provider) == [
         {"role": "system", "content": "Be a translator."},
-        {"role": "user", "content": from_to(*expected, text)},
-    ]
-
-
-def test_text_without_letters_is_translated_from_an_unnamed_language(provider):
-    config_service.update_settings({"system_prompt": "Be a translator."})
-
-    assert translate("12345 !!").error is None
-
-    assert sent_messages(provider) == [
-        {"role": "system", "content": "Be a translator."},
-        {"role": "user", "content": (
-            "Translate the following text to de.\n"
-            "If the source language is already de, return the original text unchanged.\n"
-            "Return only the translated text.\n"
-            "\n"
-            "Text to translate:\n"
-            "12345 !!\n"
-        )},
+        {"role": "user", "content": prompt(task, text)},
     ]
 
 
@@ -135,9 +137,10 @@ def test_chosen_reasoning_effort_is_sent(provider, name, chosen, sent):
 
 
 @pytest.mark.parametrize("text, source, target, form", [
-    (ENGLISH, "auto", "de", {"text": [ENGLISH], "source_lang": ["EN"], "target_lang": ["DE"]}),
-    (UKRAINIAN, "auto", "en", {"text": [UKRAINIAN], "source_lang": ["UK"], "target_lang": ["EN"]}),
-    ("12345 !!", "auto", "de", {"text": ["12345 !!"], "target_lang": ["DE"]}),
+    (ENGLISH, "auto", "de", {"text": [ENGLISH], "target_lang": ["DE"]}),
+    (NO_LETTERS, "auto", "de", {"text": [NO_LETTERS], "target_lang": ["DE"]}),
+    (ENGLISH, "en", "de", {"text": [ENGLISH], "source_lang": ["EN"], "target_lang": ["DE"]}),
+    (UKRAINIAN, "ua", "en", {"text": [UKRAINIAN], "source_lang": ["UK"], "target_lang": ["EN"]}),
 ])
 def test_deepl_gets_the_bare_text_and_the_languages(provider, text, source, target, form):
     config_service.update_settings({"api_provider": "deepl", "auto_swap_en_ru": False})
@@ -146,6 +149,53 @@ def test_deepl_gets_the_bare_text_and_the_languages(provider, text, source, targ
 
     assert len(provider.requests) == 1
     assert parse_qs(provider.requests[0].body) == form
+
+
+def deepl_answers_by_target(provider, mocker):
+    """A different answer for each target language, to see which of them is shown."""
+    send = httpx.HTTPTransport.handle_request
+
+    def handle(transport, request):
+        [target] = parse_qs(request.read().decode())["target_lang"]
+        provider.answer = f"answer in {target}"
+        return send(transport, request)
+
+    mocker.patch.object(httpx.HTTPTransport, "handle_request", handle)
+
+
+@pytest.mark.parametrize("text, detected, target", [
+    (ENGLISH, "EN", "RU"),
+    ("Das Wetter ist heute schön", "DE", "RU"),
+    (NO_LETTERS, "EN", "RU"),
+    (RUSSIAN, "RU", "EN"),
+    (UKRAINIAN, "UK", "EN"),
+    ("Скинь log файла", "RU", "EN"),
+    ("Скинь log файла", "UK", "EN"),
+])
+def test_deepl_auto_swap_takes_one_request(provider, mocker, text, detected, target):
+    config_service.update_settings({"api_provider": "deepl", "auto_swap_en_ru": True})
+    provider.detected_language = detected
+    deepl_answers_by_target(provider, mocker)
+
+    response = translate(text, "ua", "de")
+
+    assert (response.translated_text, response.error) == (f"answer in {target}", None)
+    assert [parse_qs(request.body) for request in provider.requests] == [{"text": [text], "target_lang": [target]}]
+
+
+def test_deepl_auto_swap_asks_again_for_russian_if_a_mixed_text_was_english(provider, mocker):
+    config_service.update_settings({"api_provider": "deepl", "auto_swap_en_ru": True})
+    provider.detected_language = "EN"
+    deepl_answers_by_target(provider, mocker)
+    text = "Привет means hi"
+
+    response = translate(text, "ua", "de")
+
+    assert (response.translated_text, response.error) == ("answer in RU", None)
+    assert [parse_qs(request.body) for request in provider.requests] == [
+        {"text": [text], "target_lang": ["EN"]},
+        {"text": [text], "target_lang": ["RU"]},
+    ]
 
 
 @pytest.mark.parametrize("name", ["openai", "deepl"])
@@ -179,19 +229,8 @@ def test_style_request(provider, style_name, style_prompt):
     assert style(ENGLISH, style_name).error is None
 
     assert sent_messages(provider) == [
-        {"role": "system", "content": f"{style_prompt}\n\n{LANGUAGE_POLICY}\n- Input language code: en. Respond in en."},
+        {"role": "system", "content": f"{style_prompt}\n\n{LANGUAGE_POLICY}"},
         {"role": "user", "content": f"Text to rewrite:\n{ENGLISH}\n"},
-    ]
-
-
-def test_style_request_for_text_without_letters_names_no_language(provider):
-    config_service.update_settings({"text_styles": STYLES})
-
-    assert style("12345 !!").error is None
-
-    assert sent_messages(provider) == [
-        {"role": "system", "content": f"Make it formal.\n\n{LANGUAGE_POLICY}"},
-        {"role": "user", "content": "Text to rewrite:\n12345 !!\n"},
     ]
 
 

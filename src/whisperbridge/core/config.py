@@ -154,12 +154,13 @@ class Settings(BaseSettings):
     ui_target_language: str = Field(default="en", description="Overlay UI explicit target language (ISO code)")
 
     # Translation behavior flags
-    # When True, OCR translation will auto-swap between English and Russian:
-    # - If OCR detects English, translate to Russian
-    # - If OCR detects Russian, translate to English
+    # When True, every translation chooses its languages by itself instead of using those of the window:
+    # - A text without Cyrillic letters is translated to Russian
+    # - A text with Cyrillic and no Latin letters is translated to English
+    # - For a text with both the model chooses (DeepL is asked for English, then for Russian if the text was English)
     auto_swap_en_ru: bool = Field(
         default=True,
-        description="If enabled, OCR translations will auto-swap EN <-> RU based on detected language",
+        description="If enabled, translations choose between English and Russian by the alphabet of the text",
     )
 
     # Hotkeys

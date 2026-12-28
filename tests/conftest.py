@@ -139,14 +139,14 @@ def provider(monkeypatch):
 
     `answer` is the content of the reply, `has_choices` whether the reply has choices at all, `status` its HTTP status,
     `error` what an unsuccessful reply says, `finish_reason` why the model stopped, in the words of the provider;
-    None is a normal end.
+    None is a normal end; `detected_language` the source language DeepL reports in its reply.
     """
     from whisperbridge.core import api_manager as api_manager_module
     from whisperbridge.services import translation_service as translation_module
     from whisperbridge.services.config_service import config_service
 
     fake = SimpleNamespace(answer="giraffe text", has_choices=True, status=200, error={"message": "rejected"}, finish_reason=None,
-                           requests=[])
+                           detected_language=None, requests=[])
 
     def handle(_transport, request):
         fake.requests.append(SimpleNamespace(url=str(request.url), body=request.read().decode()))
@@ -154,7 +154,8 @@ def provider(monkeypatch):
             body = fake.error if "deepl" in request.url.host else {"error": fake.error}
             return httpx.Response(fake.status, json=body, request=request)
         if "deepl" in request.url.host:
-            return httpx.Response(200, json={"translations": [{"text": fake.answer}]}, request=request)
+            translation = {"text": fake.answer, "detected_source_language": fake.detected_language}
+            return httpx.Response(200, json={"translations": [translation]}, request=request)
         if "googleapis" in request.url.host:
             content = {"parts": [{"text": fake.answer}], "role": "model"}
             candidates = [{"content": content, "finishReason": fake.finish_reason or "STOP"}] if fake.has_choices else []

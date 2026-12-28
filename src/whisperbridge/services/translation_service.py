@@ -1,5 +1,6 @@
 """Translates and restyles text with the provider chosen in the settings."""
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -8,7 +9,7 @@ from loguru import logger
 from ..core.api_manager import get_api_manager
 from ..core.api_manager.errors import APIError, IncompleteAnswer, classify_error
 from ..core.config import is_llm_provider
-from ..utils.language_utils import detect_language
+from ..utils.language_utils import get_language_name
 from .config_service import config_service
 
 STYLE_LANGUAGE_POLICY = """Important language policy:
@@ -33,13 +34,14 @@ class TranslationService:
         """Translate the text. Auto-swap, if it is on, matters more than the selected languages."""
         logger.info(f"Translating {len(text)} characters")
         try:
-            source, target = self._choose_languages(text, ui_source_lang, ui_target_lang)
             settings = config_service.get_settings()
+            source, target = ui_source_lang, ui_target_lang
+            if settings.auto_swap_en_ru:
+                source, target = None, self._swap_target(text)
             if is_llm_provider(settings.api_provider):
                 translated = self._ask_model(settings.system_prompt, self._translation_prompt(text, source, target))
             else:
-                # DeepL takes the bare text
-                translated = self._send([{"role": "user", "content": text}], source_lang=source, target_lang=target)
+                translated = self._ask_deepl(text, source, target)
             return TranslationResponse(translated)
         except Exception as e:
             logger.error(f"Translation failed: {e}")
@@ -50,9 +52,6 @@ class TranslationService:
         logger.info(f"Rewriting {len(text)} characters in style '{style_name}'")
         try:
             system_prompt = f"{self._style_prompt(style_name)}\n\n{STYLE_LANGUAGE_POLICY}"
-            language = detect_language(text)
-            if language:
-                system_prompt += f"\n- Input language code: {language}. Respond in {language}."
             rewritten = self._ask_model(system_prompt, f"Text to rewrite:\n{text}\n")
             return TranslationResponse(rewritten)
         except Exception as e:
@@ -60,23 +59,33 @@ class TranslationService:
             return self._failed(e)
 
     @staticmethod
-    def _choose_languages(text: str, source: str, target: str) -> tuple[str, str]:
-        detected = detect_language(text)
-        if config_service.get_settings().auto_swap_en_ru and detected in ("en", "ru"):
-            return detected, "ru" if detected == "en" else "en"
-        if source == "auto" and detected:
-            source = detected
-        return source, target
+    def _swap_target(text: str) -> Optional[str]:
+        """Auto-swap by the alphabet. None for a text with both: "Скинь log файла", "Привет means hi"."""
+        if not re.search("[\u0400-\u04ff]", text):
+            return "ru"
+        if not re.search("[A-Za-z]", text):
+            return "en"
+        return None
 
     @staticmethod
-    def _translation_prompt(text: str, source: str, target: str) -> str:
-        if source == "auto":
+    def _translation_prompt(text: str, source: Optional[str], target: Optional[str]) -> str:
+        """`source` is None if the text is certainly not in the target language, `target` is None if the model has to choose it."""
+        if target is None:
+            # Only when it is needed: with a condition in the task the model sometimes follows the text instead of translating it
             task = (
-                f"Translate the following text to {target}.\n"
-                f"If the source language is already {target}, return the original text unchanged."
+                "Translate the following text into Russian if it is mostly in English, "
+                "or into English if it is mostly in any other language."
+            )
+        elif source is None:
+            task = f"Translate the following text to {get_language_name(target)}."
+        elif source == "auto":
+            language = get_language_name(target)
+            task = (
+                f"Translate the following text to {language}.\n"
+                f"If the source language is already {language}, return the original text unchanged."
             )
         else:
-            task = f"Translate the following text from {source} to {target}."
+            task = f"Translate the following text from {get_language_name(source)} to {get_language_name(target)}."
         # In the request itself, because the system prompt can be changed in the settings.
         # No "Translation:" at the end, or the model would repeat it in the answer
         return f"{task}\nReturn only the translated text.\n\nText to translate:\n{text}\n"
@@ -102,6 +111,15 @@ class TranslationService:
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             model_hint=getattr(settings, f"{settings.api_provider}_model"),
         )
+
+    def _ask_deepl(self, text: str, source: Optional[str], target: Optional[str]) -> str:
+        messages = [{"role": "user", "content": text}]  # DeepL takes the bare text
+        if target is None:
+            response = self._api_manager.make_translation_request(messages=messages, target_lang="en")
+            if response.detected_language != "EN":
+                return self._api_manager.extract_text_from_response(response).strip()
+            target = "ru"
+        return self._send(messages, source_lang=source, target_lang=target)
 
     @staticmethod
     def _failed(error: Exception) -> TranslationResponse:

@@ -26,7 +26,6 @@ def apply_widget_config(widget: Any, config: Mapping[str, Any]) -> None:
     Supported keys (best-effort, applied only if the widget supports it):
     - object_name, text, tooltip
     - size: (w, h) where either can be None
-    - width
     - icon_size: (w, h)
     - font: tuple suitable for QFont(*font)
     - placeholder
@@ -52,9 +51,6 @@ def apply_widget_config(widget: Any, config: Mapping[str, Any]) -> None:
                 widget.setFixedWidth(w)
             if h is not None and hasattr(widget, "setFixedHeight"):
                 widget.setFixedHeight(h)
-
-    if "width" in config and hasattr(widget, "setFixedWidth"):
-        widget.setFixedWidth(config["width"])
 
     # Icons / font / placeholder
     if "icon_size" in config and hasattr(widget, "setIconSize"):

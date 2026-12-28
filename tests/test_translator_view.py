@@ -286,14 +286,6 @@ def test_languages_stay_in_place_when_the_view_is_switched(overlay):
     assert view.width() - view.target_combo.geometry().right() == before
 
 
-def test_language_of_the_typed_text_is_shown(overlay):
-    overlay.view.original_text.setPlainText("Привет, как твои дела сегодня?")
-    assert overlay.view.detected_lang_label.text() == "Language: Russian"
-
-    overlay.view.original_text.clear()
-    assert overlay.view.detected_lang_label.text() == "Language: —"
-
-
 @pytest.mark.parametrize(
     ("error_type", "status", "boxed"),
     [

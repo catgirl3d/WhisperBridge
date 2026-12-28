@@ -26,14 +26,16 @@ HELLO = [{"role": "user", "content": "Hello"}]
 
 @pytest.fixture
 def deepl(monkeypatch):
-    """Fake DeepL transport: `answer` is the translated text, `status` the HTTP status; `calls` records every request."""
-    fake = SimpleNamespace(answer="Hallo", status=200, calls=[])
+    """Fake DeepL transport: `answer` is the translated text, `status` the HTTP status,
+    `detected_language` the reported source language; `calls` records every request."""
+    fake = SimpleNamespace(answer="Hallo", status=200, detected_language="EN", calls=[])
 
     def handle(transport, request):
         fake.calls.append(SimpleNamespace(transport=transport, request=request))
         if fake.status != 200:
             return httpx.Response(fake.status, json={"message": "Wrong API key"}, request=request)
-        return httpx.Response(200, json={"translations": [{"text": fake.answer}]}, request=request)
+        translation = {"text": fake.answer, "detected_source_language": fake.detected_language}
+        return httpx.Response(200, json={"translations": [translation]}, request=request)
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
     return fake
@@ -91,6 +93,14 @@ def test_missing_target_language_defaults_to_english(deepl):
 
     [call] = deepl.calls
     assert form(call.request) == {"text": ["Hello"], "target_lang": ["EN"]}
+
+
+def test_detected_source_language_is_passed_on(deepl):
+    deepl.detected_language = "UK"
+
+    result = create(DeepLClientAdapter(api_key="unit-test-key"), messages=HELLO)
+
+    assert result.detected_language == "UK"
 
 
 def test_http_failure_is_raised_with_its_status(deepl):

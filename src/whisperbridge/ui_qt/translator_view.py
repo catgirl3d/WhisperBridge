@@ -87,9 +87,8 @@ BUTTON_STYLES = {
 INFO_WIDGET_CONFIG = {
     "mode_combo": {"size": (95, 28), "object_name": "modeCombo"},
     "style_combo": {"size": (95, 28), "object_name": "styleCombo"},
-    "detected_lang_label": {"width": 120},
     "mode_label": {"text": "Mode:"},
-    "auto_swap_checkbox": {"text": "Auto-translate EN ↔ RU", "tooltip": "If enabled, English will be translated to Russian, and Russian to English"},
+    "auto_swap_checkbox": {"text": "Auto-translate EN ↔ RU", "tooltip": "Russian and Ukrainian are translated to English, everything else to Russian"},
 }
 TEXT_EDIT_CONFIG = {"object_name": "textEdit"}
 LABEL_CONFIG = {
@@ -304,8 +303,6 @@ class TranslatorView(QWidget):
         self.edit_styles_btn.setVisible(False)
         info_layout.addWidget(self.edit_styles_btn)
         info_layout.addItem(QSpacerItem(10, 10, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum))
-        self.detected_lang_label, _ = self._create_widget("info", "detected_lang_label", QLabel, text="Language: —")
-        info_layout.addWidget(self.detected_lang_label)
         self.auto_swap_checkbox, _ = self._create_widget("info", "auto_swap_checkbox", QCheckBox)
         info_layout.addWidget(self.auto_swap_checkbox)
 

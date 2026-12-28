@@ -20,7 +20,7 @@ from ..core.api_manager.errors import APIError, APIErrorType
 from ..core.config import is_llm_provider
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import SettingsObserver, config_service
-from ..utils.language_utils import detect_language, get_language_name, get_supported_languages
+from ..utils.language_utils import get_supported_languages
 from .styled_overlay_base import StyledOverlayWindow
 from .translator_settings_dialog import TranslatorSettingsDialog
 from .translator_view import TranslatorView
@@ -93,7 +93,6 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self.view.source_combo.currentIndexChanged.connect(self._save_languages)
         self.view.target_combo.currentIndexChanged.connect(self._save_languages)
         self.view.swap_btn.clicked.connect(self._perform_language_swap)
-        self.view.original_text.textChanged.connect(self._on_original_text_changed)
         self.view.translated_text.textChanged.connect(self._update_reader_button_state)
         self.view.mode_combo.currentIndexChanged.connect(self._apply_mode_visibility)
         self.view.edit_styles_btn.clicked.connect(self._open_stylist_settings)
@@ -269,12 +268,6 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self.view.show_button_feedback(button)
         self.view.set_status("")
         self._update_api_state_and_ui()
-
-    def _on_original_text_changed(self):
-        """Update detected language label when original text changes."""
-        text = self.view.original_text.toPlainText().strip()
-        language = detect_language(text) if text else None
-        self.view.detected_lang_label.setText(f"Language: {get_language_name(language) if language else '—'}")
 
     def _update_reader_button_state(self):
         """The reader window needs a translation to show."""

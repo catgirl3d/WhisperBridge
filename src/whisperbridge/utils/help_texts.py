@@ -48,7 +48,7 @@ HELP_TEXTS = {
 
     # Translation Tab
     "translation.auto_swap": {
-        "tooltip": "Automatically swap English↔Russian for OCR translations.",
+        "tooltip": "Russian and Ukrainian are translated to English, everything else to Russian.",
     },
     "translation.system_prompt": {
         "tooltip": "Custom instructions for the translation model.",
