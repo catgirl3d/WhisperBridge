@@ -17,6 +17,7 @@ SUPPORTED_LANGUAGES: List[Language] = [
     Language(code="ru", name="Russian", icon_name="ru.png"),
     Language(code="ua", name="Ukrainian", icon_name="ua.png"),
     Language(code="de", name="German", icon_name="de.png"),
+    Language(code="fr", name="French", icon_name="fr.png"),
 ]
 
 

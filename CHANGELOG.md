@@ -10,6 +10,7 @@ What users notice, newest version first. The section of a version becomes the de
 - With "Auto" as the source, the model recognizes the language itself. The app used to guess it from lists of words.
 - Rewriting in a style keeps the language of the text. The app could name a wrong one to the model.
 - Removed the "Language" label from the translator window: it was that guess, and often wrong.
+- Added French to the language list.
 
 ## v1.2.9 — 2026-12-24
 
