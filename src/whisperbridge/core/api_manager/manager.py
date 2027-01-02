@@ -20,6 +20,7 @@ from ...services.config_service import ConfigService
 from .errors import IncompleteAnswer, classify_error, is_retryable
 from .models import ModelManager
 from .providers import ProviderRegistry
+from ..config import is_llm_provider
 from ..provider_catalog import APIProvider
 
 
@@ -173,7 +174,7 @@ class APIManager:
             ValueError: If the provider cannot read images or no model is chosen.
         """
         selected_provider = self._resolve_provider()
-        if selected_provider not in (APIProvider.OPENAI, APIProvider.GOOGLE):
+        if not is_llm_provider(selected_provider.value):
             raise ValueError(f"{selected_provider.label} cannot read text in images. Choose another provider in the settings.")
 
         model = self._resolve_model(
@@ -196,7 +197,9 @@ class APIManager:
             raise IncompleteAnswer(text, choice.finish_reason)
         return text
 
-    def get_available_models_sync(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> List[str]:
+    def get_available_models_sync(
+        self, provider: APIProvider, temp_api_key: Optional[str] = None, temp_base_url: Optional[str] = None
+    ) -> List[str]:
         """
         Get list of available models from API provider.
 
@@ -204,11 +207,12 @@ class APIManager:
             provider: The API provider to query.
             temp_api_key: If provided, use this key for a one-off request
                           instead of the configured client.
+            temp_base_url: Base URL of the custom provider that goes together with temp_api_key.
 
         Returns:
             The models to choose from.
         """
-        return self._model_manager.get_available_models(provider, temp_api_key)
+        return self._model_manager.get_available_models(provider, temp_api_key, temp_base_url)
 
 
 __all__ = [

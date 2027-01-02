@@ -26,7 +26,9 @@ from .translator_settings_dialog import TranslatorSettingsDialog
 from .translator_view import TranslatorView
 from .workers import StyleWorker, TranslationWorker
 
-API_STATE_SETTINGS = ("api_provider", "openai_api_key", "google_api_key", "deepl_api_key")
+API_STATE_SETTINGS = (
+    "api_provider", "openai_api_key", "google_api_key", "deepl_api_key", "custom_api_key", "custom_base_url",
+)
 
 EMPTY_RESPONSE_STATUS = "Model returned empty response"
 
@@ -127,6 +129,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
             return False, f"{provider.label} API key is not configured"
         if not provider.accepts_key(key):
             return False, f"{provider.label} API key format is invalid"
+        if provider == APIProvider.CUSTOM and not (settings.custom_base_url or "").strip():
+            return False, f"{provider.label} Base URL is not configured"
         return True, ""
 
     def _update_api_state_and_ui(self) -> None:
@@ -137,7 +141,8 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
 
         if ready:
             self.view.restore_translate(settings.compact_view)
-            if "API key" in self.view.status_label.text():
+            status = self.view.status_label.text()
+            if "API key" in status or "Base URL" in status:
                 self.view.set_status("", "default")
         else:
             self.view.set_translate_disabled(message, settings.compact_view)

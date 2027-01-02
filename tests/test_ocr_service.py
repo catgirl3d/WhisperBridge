@@ -87,6 +87,30 @@ def test_google_gets_the_vision_model_from_the_settings(provider):
     assert "/models/gemini-own-vision:generateContent" in provider.requests[0].url
 
 
+def test_custom_provider_gets_the_vision_model_from_the_settings(provider):
+    config_service.update_settings({
+        "api_provider": "custom", "custom_api_key": "any-key",
+        "custom_base_url": "https://custom.example.test/v1", "custom_model": "my-model",
+        "custom_vision_model": "custom-own-vision",
+    })
+
+    assert recognize(screenshot()) == ("giraffe text", None)
+    assert provider.requests[0].url == "https://custom.example.test/v1/chat/completions"
+    assert sent_body(provider)["model"] == "custom-own-vision"
+
+
+def test_custom_provider_without_a_vision_model_is_an_error_without_a_request(provider):
+    config_service.update_settings({
+        "api_provider": "custom", "custom_api_key": "any-key",
+        "custom_base_url": "https://custom.example.test/v1", "custom_model": "my-model", "custom_vision_model": "",
+    })
+
+    text, error = recognize(screenshot())
+
+    assert (text, error.message) == ("", "No vision model is selected. Choose one in the settings.")
+    assert provider.requests == []
+
+
 @pytest.mark.parametrize("name", ["openai", "google"])
 def test_length_of_the_answer_is_left_to_the_model(provider, name):
     """A limit counts the reasoning too: with ours, answers of new models came back cut."""

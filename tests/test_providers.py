@@ -11,7 +11,7 @@ import httpx
 import openai
 import pytest
 
-from whisperbridge.core.api_manager.providers import ProviderRegistry
+from whisperbridge.core.api_manager.providers import ProviderRegistry, create_client
 from whisperbridge.core.provider_catalog import APIProvider
 from whisperbridge.services.config_service import config_service
 
@@ -20,13 +20,17 @@ KEYS = {
     APIProvider.OPENAI: "sk-" + "a" * 48,
     APIProvider.GOOGLE: "AQ." + "a" * 50,
     APIProvider.DEEPL: "12345678-1234-1234-1234-123456789012:fx",
+    APIProvider.CUSTOM: "my custom key",
 }
 
 
 @pytest.mark.parametrize("provider", APIProvider)
 def test_client_uses_the_key_and_the_timeout_from_the_settings(mocker, provider):
     """The clients are real; only the HTTP transport is fake."""
-    config_service.update_settings({f"{provider.value}_api_key": KEYS[provider], "api_timeout": 17})
+    settings = {f"{provider.value}_api_key": KEYS[provider], "api_timeout": 17}
+    if provider == APIProvider.CUSTOM:
+        settings["custom_base_url"] = "https://custom.example.test/v1"
+    config_service.update_settings(settings)
     send = mocker.patch.object(httpx.HTTPTransport, "handle_request", autospec=True, side_effect=httpx.ConnectTimeout("stop"))
     registry = ProviderRegistry(config_service)
     model = {} if provider == APIProvider.DEEPL else {"model": "m"}
@@ -38,6 +42,33 @@ def test_client_uses_the_key_and_the_timeout_from_the_settings(mocker, provider)
     request = call.args[1]
     assert any(KEYS[provider] in value for value in request.headers.values())
     assert request.extensions["timeout"]["read"] == 17
+
+
+def test_custom_client_sends_requests_to_the_base_url_without_the_chat_endpoint(mocker):
+    openai_class = mocker.patch("whisperbridge.core.api_manager.providers.openai.OpenAI")
+
+    create_client(
+        APIProvider.CUSTOM, "key", timeout=10, base_url="https://api.example.test/v1/chat/completions/"
+    )
+
+    assert openai_class.call_args.kwargs["base_url"] == "https://api.example.test/v1"
+
+
+def test_custom_client_without_a_base_url_is_not_created_for_openai():
+    with pytest.raises(ValueError, match="no Base URL"):
+        create_client(APIProvider.CUSTOM, "key", timeout=10, base_url=None)
+
+
+def test_custom_provider_takes_any_key_and_the_base_url_from_the_settings(mocker):
+    create_client = mocker.patch("whisperbridge.core.api_manager.providers.create_client")
+    config_service.update_settings({"custom_api_key": "any text", "custom_base_url": "https://api.example.test/v1"})
+    registry = ProviderRegistry(config_service)
+
+    assert registry.has_key(APIProvider.CUSTOM)
+    registry.get_client(APIProvider.CUSTOM)
+
+    assert create_client.call_args.args == (APIProvider.CUSTOM, "any text")
+    assert create_client.call_args.kwargs["base_url"] == "https://api.example.test/v1"
 
 
 def test_client_is_created_on_first_use_and_only_for_the_asked_provider(mocker):
@@ -151,6 +182,8 @@ def test_key_in_all_fields_is_used_only_by_its_own_provider(mocker, owner, key):
     registry = ProviderRegistry(config_service)
 
     for provider in APIProvider:
+        if provider == APIProvider.CUSTOM:
+            continue  # any text can be a key of a custom endpoint
         registry.get_client(provider)
 
     assert [call.args for call in create_client.call_args_list] == [(owner, key)]
@@ -163,6 +196,8 @@ def test_text_that_is_no_key_is_used_by_nobody(mocker, key):
     registry = ProviderRegistry(config_service)
 
     for provider in APIProvider:
+        if provider == APIProvider.CUSTOM:
+            continue  # any text is the key of a custom endpoint
         assert not registry.has_key(provider)
         assert registry.get_client(provider) is None
 

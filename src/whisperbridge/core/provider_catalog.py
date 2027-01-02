@@ -14,6 +14,7 @@ _KEY_LOOKS = {
         r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",
         "look like '279a2e9d-83b3-c416-7e2d-f721593e42a0', the free ones end with ':fx'",
     ),
+    "custom": (r"\S", "can be any text"),
 }
 
 
@@ -23,11 +24,12 @@ class APIProvider(str, Enum):
     OPENAI = "openai"
     GOOGLE = "google"
     DEEPL = "deepl"
+    CUSTOM = "custom"
 
     @property
     def label(self) -> str:
         """Name to show in the UI."""
-        return {"openai": "OpenAI", "google": "Google", "deepl": "DeepL"}[self.value]
+        return {"openai": "OpenAI", "google": "Google", "deepl": "DeepL", "custom": "Custom"}[self.value]
 
     @property
     def key_look(self) -> str:

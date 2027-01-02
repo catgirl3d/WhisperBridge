@@ -504,6 +504,11 @@ QToolButton#providerBadge[provider="deepl"] {
     color: #ffffff;
 }
 
+QToolButton#providerBadge[provider="custom"] {
+    background-color: #7c3aed;
+    color: #ffffff;
+}
+
 /* Provider badge hover states (explicit colors instead of CSS filter) */
 QToolButton#providerBadge[provider="openai"]:hover {
     background-color: #12b895; /* 10% lighter than #10a37f */
@@ -515,6 +520,10 @@ QToolButton#providerBadge[provider="google"]:hover {
 
 QToolButton#providerBadge[provider="deepl"]:hover {
     background-color: #153552; /* 10% lighter than #0f2b46 */
+}
+
+QToolButton#providerBadge[provider="custom"]:hover {
+    background-color: #8b5cf6; /* 10% lighter than #7c3aed */
 }
 
 QToolButton#providerBadge:hover {
@@ -534,7 +543,8 @@ QToolButton#providerBadge::menu-indicator {
 /* Invert arrow color for dark backgrounds */
 QToolButton#providerBadge[provider="openai"]::menu-indicator,
 QToolButton#providerBadge[provider="google"]::menu-indicator,
-QToolButton#providerBadge[provider="deepl"]::menu-indicator {
+QToolButton#providerBadge[provider="deepl"]::menu-indicator,
+QToolButton#providerBadge[provider="custom"]::menu-indicator {
     image: url("{assets_path}/icons/chevron-down-solid-full-white.svg"); 
 }
 
