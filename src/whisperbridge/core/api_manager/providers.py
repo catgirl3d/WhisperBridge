@@ -8,13 +8,20 @@ from loguru import logger
 
 from ...providers.deepl_adapter import DeepLClientAdapter
 from ...providers.google_chat_adapter import GoogleChatClientAdapter
+from ..config import normalize_base_url
 from ..provider_catalog import APIProvider
 
 
-def create_client(provider: APIProvider, api_key: str, timeout: int, deepl_plan: str = "free") -> Any:
+def create_client(
+    provider: APIProvider, api_key: str, timeout: int, deepl_plan: str = "free", base_url: Optional[str] = None
+) -> Any:
     """Create a client that sends every request once. The retries are up to make_request_sync."""
     if provider == APIProvider.OPENAI:
         return openai.OpenAI(api_key=api_key, timeout=timeout, max_retries=0)
+    if provider == APIProvider.CUSTOM:
+        if not base_url:
+            raise ValueError("The Custom provider has no Base URL. Set it in the settings.")
+        return openai.OpenAI(api_key=api_key, base_url=normalize_base_url(base_url), timeout=timeout, max_retries=0)
     if provider == APIProvider.GOOGLE:
         return GoogleChatClientAdapter(api_key=api_key, timeout=timeout)
     return DeepLClientAdapter(api_key=api_key, timeout=timeout, plan=deepl_plan)
@@ -46,6 +53,7 @@ class ProviderRegistry:
                     self._config.get_setting(f"{provider.value}_api_key"),
                     timeout=self._config.get_setting("api_timeout"),
                     deepl_plan=self._config.get_setting("deepl_plan"),
+                    base_url=self._config.get_setting("custom_base_url"),
                 )
                 logger.info(f"{provider.label} client created")
             return clients.get(provider)

@@ -10,12 +10,16 @@ Each entry contains:
 HELP_TEXTS = {
     # API Tab
     "api.provider": {
-        "tooltip": "Choose the AI provider for translations (OpenAI, Google, DeepL).",
-        "detailed": "<b>AI Provider</b><br>Select the service to use for translations. Each provider has different models and pricing."
+        "tooltip": "Choose the AI provider for translations (OpenAI, Google, DeepL or a custom OpenAI-compatible API).",
+        "detailed": "<b>AI Provider</b><br>Select the service to use for translations. Each provider has different models and pricing.<br><b>Custom:</b> any service with an OpenAI-compatible Chat Completions API, such as OpenRouter or a local server."
+    },
+    "api.base_url": {
+        "tooltip": "Base URL of the OpenAI-compatible API, e.g. https://openrouter.ai/api/v1.",
+        "detailed": "<b>Base URL</b><br>The address the requests are sent to. The app adds <b>/chat/completions</b> and <b>/models</b> to it. A full endpoint ending with <b>/chat/completions</b> is accepted too. After you change the address, the <b>Test API</b> button loads its models."
     },
     "api.key": {
         "tooltip": "Enter your API key for the selected provider.",
-        "detailed": "<b>API Key</b><br>Securely store your API key. It will be encrypted and used for authentication with the provider."
+        "detailed": "<b>API Key</b><br>Securely store your API key. It will be encrypted and used for authentication with the provider.<br><b>Custom:</b> use the key of your service. If a local server needs no key, enter any text."
     },
     "api.model": {
         "tooltip": "Select the AI model to use for translations.",
@@ -40,6 +44,10 @@ HELP_TEXTS = {
     "api.vision_model_google": {
         "tooltip": "Model for Google vision tasks (OCR with images).",
         "detailed": "<b>Google Vision Model</b><br>Used for OCR when processing screenshots. Requires vision-capable model like gemini-3.6-flash."
+    },
+    "api.vision_model_custom": {
+        "tooltip": "Optional model for OCR with images on your custom provider.",
+        "detailed": "<b>Custom Vision Model</b><br>Used for OCR when processing screenshots. Leave it empty if your endpoint has no model that can read images: translation and styles still work."
     },
     "api.deepl_plan": {
         "tooltip": "Select your DeepL subscription plan (free or pro).",

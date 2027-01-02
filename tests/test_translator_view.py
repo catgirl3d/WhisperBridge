@@ -209,6 +209,22 @@ def test_opened_overlay_says_what_is_wrong_with_the_api_key(overlay, provider, k
     assert overlay.view.translate_btn.property("logically_disabled") is False
 
 
+def test_opened_overlay_demands_a_base_url_of_the_custom_provider(overlay):
+    config_service.update_settings({
+        "api_provider": "custom", "custom_api_key": "any-key", "custom_base_url": "", "custom_model": "my-model",
+    })
+
+    overlay.show_overlay()
+
+    assert overlay.view.provider_badge.text() == "Custom"
+    assert overlay.view.status_label.text() == "Custom Base URL is not configured"
+    assert overlay.view.translate_btn.property("logically_disabled") is True
+
+    config_service.update_settings({"custom_base_url": "https://api.example.test/v1"})
+    assert overlay.view.status_label.text() == ""
+    assert overlay.view.translate_btn.property("logically_disabled") is False
+
+
 def test_window_and_its_minibar_are_never_visible_together(overlay):
     overlay.show_overlay()
     overlay.collapse_to_minibar()

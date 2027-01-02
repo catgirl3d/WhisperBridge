@@ -36,6 +36,7 @@ from ..core.config import (
     GoogleReasoningEffort,
     Settings,
     is_llm_provider,
+    is_valid_base_url,
 )
 from ..core.provider_catalog import APIProvider
 from ..core.updater import RELEASES_PAGE
@@ -131,6 +132,7 @@ class SettingsDialog(QDialog, SettingsObserver):
         self._fields = {
             "api_provider": _combo_data(self.api_provider_combo),
             "api_timeout": (self.api_timeout_spin.value, self.api_timeout_spin.setValue),
+            "custom_base_url": (self.custom_base_url_edit.text, self.custom_base_url_edit.setText),
             "openai_reasoning_effort": _combo_data(self.openai_reasoning_effort_combo),
             "google_reasoning_effort": _combo_data(self.google_reasoning_effort_combo),
             "deepl_plan": (self.deepl_plan_combo.currentText, self.deepl_plan_combo.setCurrentText),
@@ -166,13 +168,17 @@ class SettingsDialog(QDialog, SettingsObserver):
         layout = QVBoxLayout(tab)
 
         provider_group = QGroupBox("API Provider")
-        provider_layout = QFormLayout(provider_group)
+        provider_layout = self._provider_form = QFormLayout(provider_group)
 
         self.api_provider_combo = QComboBox()
         for provider in APIProvider:
             self.api_provider_combo.addItem(provider.label, provider.value)
         self.api_provider_combo.currentIndexChanged.connect(self._on_provider_changed)
         provider_layout.addRow(_hint_label(QLabel("Provider:"), "api.provider"), self.api_provider_combo)
+
+        self.custom_base_url_edit = QLineEdit(placeholderText="e.g., https://openrouter.ai/api/v1")
+        self.custom_base_url_edit.textEdited.connect(self._on_base_url_edited)
+        provider_layout.addRow(_hint_label(QLabel("Base URL:"), "api.base_url"), self.custom_base_url_edit)
 
         # One key field per provider, only the current one is shown
         self.api_key_label = QLabel()
@@ -231,6 +237,8 @@ class SettingsDialog(QDialog, SettingsObserver):
             label = QLabel(f"{APIProvider(provider).label} Vision Model:")
             model_layout.addRow(_hint_label(label, f"api.vision_model_{provider}"), combo)
         self.vision_model_combos["google"].lineEdit().setPlaceholderText("e.g., gemini-3.6-flash")
+        self.model_combos["custom"].lineEdit().setPlaceholderText("Model name from your provider")
+        self.vision_model_combos["custom"].lineEdit().setPlaceholderText("Optional vision model")
 
         # DeepL plan selects the free or pro endpoint
         self.deepl_plan_combo = QComboBox()
@@ -491,6 +499,7 @@ class SettingsDialog(QDialog, SettingsObserver):
     def _on_provider_changed(self):
         """Show the controls of the chosen provider."""
         provider = self._provider()
+        self._provider_form.setRowVisible(self.custom_base_url_edit, provider == APIProvider.CUSTOM.value)
         for name, edit in self.api_key_edits.items():
             edit.setVisible(name == provider)
         self.api_key_label.setText(f"{APIProvider(provider).label} API Key:")
@@ -508,21 +517,44 @@ class SettingsDialog(QDialog, SettingsObserver):
 
         self._load_models()
 
+    def _base_url_problem(self) -> str:
+        """Why the Base URL in the form cannot be used, "" if it can."""
+        base_url = self.custom_base_url_edit.text().strip()
+        if not base_url:
+            return "Enter a Base URL for Custom."
+        if not is_valid_base_url(base_url):
+            return "The Base URL for Custom is not valid."
+        return ""
+
+    def _on_base_url_edited(self):
+        """Request nothing while the address is being typed: the key must not go to a half-typed one."""
+        self.api_key_debounce_timer.stop()
+        self._model_list_request += 1  # the list of the previous address may still arrive
+        self._show_model_list([], "Press Test API to load the models")
+
     def _load_models(self):
         """Request the model list for the provider and API key shown in the form."""
         self._model_list_request += 1
         provider = self._provider()
         api_key = self.api_key_edits[provider].text().strip()
+        base_url = self.custom_base_url_edit.text().strip() if provider == APIProvider.CUSTOM.value else None
+        problem = self._base_url_problem() if base_url is not None else ""
         if not is_llm_provider(provider):
             self._model_form.setRowVisible(self.model_status_label, False)
         elif not api_key:
             self._show_model_list([], "No API key configured")
+        elif problem:
+            self._show_model_list([], problem)
         elif not APIProvider(provider).accepts_key(api_key):
             self._show_model_list([], "Invalid API key format")
         else:
             self._show_model_list([], "Loading models...")
-            temp_key = api_key if api_key != config_service.get_setting(f"{provider}_api_key") else None
-            worker = ModelListWorker(provider, temp_key, self._model_list_request)
+            changed = api_key != config_service.get_setting(f"{provider}_api_key") or (
+                provider == APIProvider.CUSTOM.value and base_url != config_service.get_setting("custom_base_url")
+            )
+            worker = ModelListWorker(
+                provider, api_key if changed else None, self._model_list_request, base_url if changed else None
+            )
             # A bound method, so that the answer is delivered in the dialog's thread
             self.app.create_and_run_worker(worker, self._on_models_loaded)
 
@@ -552,11 +584,23 @@ class SettingsDialog(QDialog, SettingsObserver):
     def _on_save(self):
         """Save only the changed values and close on success."""
         patch = {key: value for key, value in self._read_form().items() if value != self._baseline.get(key)}
+        provider = self._provider()
+        base_url = self.custom_base_url_edit.text().strip()
+        problem = self._base_url_problem()
 
-        for provider in self.model_combos:
+        if problem and (provider == APIProvider.CUSTOM.value or base_url):
+            QMessageBox.warning(self, "Validation Error", problem)
+            return
+        if provider == APIProvider.CUSTOM.value and not self.model_combos["custom"].currentText().strip():
+            QMessageBox.warning(self, "Validation Error", "Choose a model for Custom.")
+            return
+
+        for provider_name in self.model_combos:
+            if provider_name == APIProvider.CUSTOM.value:
+                continue  # checked above; its models may stay empty while another provider is used
             for suffix, name in (("model", "model"), ("vision_model", "vision model")):
-                if patch.get(f"{provider}_{suffix}") == "":
-                    label = APIProvider(provider).label
+                if patch.get(f"{provider_name}_{suffix}") == "":
+                    label = APIProvider(provider_name).label
                     QMessageBox.warning(self, "Validation Error", f"Choose a {name} for {label}.")
                     return
 
@@ -596,9 +640,14 @@ class SettingsDialog(QDialog, SettingsObserver):
     def _on_test_api(self):
         provider = self._provider()
         api_key = self.api_key_edits[provider].text().strip()
+        is_custom = provider == APIProvider.CUSTOM.value
 
         if not api_key:
             QMessageBox.warning(self, "Validation Error", "Please enter an API key.")
+            return
+        problem = self._base_url_problem() if is_custom else ""
+        if problem:
+            QMessageBox.warning(self, "Validation Error", problem)
             return
 
         catalog_entry = APIProvider(provider)
@@ -610,10 +659,18 @@ class SettingsDialog(QDialog, SettingsObserver):
             )
             return
 
+        # The click is the permission to send the key to the typed address, so the list is loaded with it
+        self._load_models()
+        model = self.model_combos["custom"].currentText().strip() if is_custom else ""
+        if is_custom and not model:
+            QMessageBox.warning(self, "Validation Error", "Choose a model for Custom.")
+            return
+        base_url = self.custom_base_url_edit.text().strip() if is_custom else ""
+
         self.test_api_button.setEnabled(False)
         self.test_api_button.setText("Testing...")
 
-        worker = ApiTestWorker(provider, api_key, self.deepl_plan_combo.currentText())
+        worker = ApiTestWorker(provider, api_key, self.deepl_plan_combo.currentText(), base_url, model)
         self.app.create_and_run_worker(worker, self._on_test_finished)
 
     def _on_test_finished(self, success: bool, error_message: str):
@@ -621,7 +678,6 @@ class SettingsDialog(QDialog, SettingsObserver):
         self.test_api_button.setText("Test API")
 
         if success:
-            self._load_models()
             QMessageBox.information(self, "Test Successful", "API key is working correctly!")
         else:
             QMessageBox.warning(self, "Test Failed", f"API test failed: {error_message}")

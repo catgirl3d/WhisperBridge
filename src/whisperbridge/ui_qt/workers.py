@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Qt
 from ..core import updater
 from ..core.api_manager import get_api_manager
 from ..core.api_manager.errors import APIErrorType, classify_error
+from ..core.api_manager.providers import create_client
 from ..core.provider_catalog import APIProvider
 from ..services.config_service import config_service
 from ..services.notification_service import get_notification_service
@@ -93,11 +94,13 @@ class ApiTestWorker(QObject):
 
     finished = Signal(bool, str)  # success, error_message
 
-    def __init__(self, provider: str, api_key: str, deepl_plan: str):
+    def __init__(self, provider: str, api_key: str, deepl_plan: str, base_url: str = "", model: str = ""):
         super().__init__()
         self.provider = provider
         self.api_key = api_key
         self.deepl_plan = deepl_plan
+        self.base_url = base_url
+        self.model = model
 
     def run(self):
         """Test the API key by sending a request with it."""
@@ -107,10 +110,22 @@ class ApiTestWorker(QObject):
                 client = DeepLClientAdapter(api_key=self.api_key, timeout=10, plan=self.deepl_plan)
                 client.chat.completions.create(messages=[{"role": "user", "content": "Hello"}], target_lang="DE")
                 error = ""
+            elif self.provider == "custom":
+                # The list of models may be open to everyone: only an answer of the model proves that the key works
+                client = create_client(
+                    APIProvider.CUSTOM, self.api_key, timeout=config_service.get_setting("api_timeout"), base_url=self.base_url
+                )
+                response = client.chat.completions.create(
+                    model=self.model, messages=[{"role": "user", "content": "Hello"}]
+                )
+                # The library returns a web page as a plain str
+                answered = bool(getattr(response, "choices", None))
+                error = "" if answered else "No answer from the model. Check the Base URL and the model."
             else:
                 api_manager = get_api_manager()
                 models = api_manager.get_available_models_sync(
-                    provider=APIProvider(self.provider), temp_api_key=self.api_key
+                    provider=APIProvider(self.provider),
+                    temp_api_key=self.api_key,
                 )
                 error = "" if models else "No models available for this API key"
         except Exception as e:
@@ -127,11 +142,14 @@ class ModelListWorker(QObject):
 
     finished = Signal(list, str, int)  # models, why there are none, request
 
-    def __init__(self, provider: str, temp_api_key: Optional[str], request: int):
+    def __init__(
+        self, provider: str, temp_api_key: Optional[str], request: int, temp_base_url: Optional[str] = None
+    ):
         super().__init__()
         self.provider = provider
         self.temp_api_key = temp_api_key
         self.request = request
+        self.temp_base_url = temp_base_url
 
     def run(self):
         """Fetch models and emit the result with its request metadata."""
@@ -140,6 +158,7 @@ class ModelListWorker(QObject):
             models = api_manager.get_available_models_sync(
                 provider=APIProvider(self.provider),
                 temp_api_key=self.temp_api_key,
+                temp_base_url=self.temp_base_url,
             )
             problem = "" if models else "No models available"
         except Exception as e:

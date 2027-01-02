@@ -199,10 +199,14 @@ def test_stylist_tab_follows_the_provider_and_returns_after_cancel(open_dialog):
         ("openai", "OpenAI API Key:", {"Model:", "Reasoning Effort:", "OpenAI Vision Model:"}),
         ("google", "Google API Key:", {"Model:", "Reasoning Effort:", "Google Vision Model:"}),
         ("deepl", "DeepL API Key:", {"DeepL Plan:"}),
+        ("custom", "Custom API Key:", {"Base URL:", "Model:", "Custom Vision Model:"}),
     ],
 )
 def test_only_the_controls_of_the_provider_are_shown(open_dialog, provider, key_label, rows):
-    provider_rows = {"Model:", "Reasoning Effort:", "OpenAI Vision Model:", "Google Vision Model:", "DeepL Plan:"}
+    provider_rows = {
+        "Base URL:", "Model:", "Reasoning Effort:", "OpenAI Vision Model:", "Google Vision Model:",
+        "DeepL Plan:", "Custom Vision Model:",
+    }
     dialog = open_dialog(tab_title="API")
     choose(dialog.api_provider_combo, "google" if provider == "deepl" else "deepl")
 
@@ -212,6 +216,7 @@ def test_only_the_controls_of_the_provider_are_shown(open_dialog, provider, key_
     assert {edit.echoMode() for edit in dialog.api_key_edits.values()} == {QLineEdit.EchoMode.Password}
     assert key_label in visible_labels(dialog)
     assert visible_labels(dialog) & provider_rows == rows
+    assert dialog.custom_base_url_edit.isVisible() == (provider == "custom")
     assert {key for key, combo in model_fields(dialog).items() if combo.isVisible()} == (
         set() if provider == "deepl" else {f"{provider}_model", f"{provider}_vision_model"}
     )
@@ -314,6 +319,9 @@ FORM = [
         model_field("google_vision_model"),
         {"api_provider": "google"},
     ),
+    ("custom_base_url", "https://old.example.test/v1", "https://new.example.test/v1", line("custom_base_url_edit"), {}),
+    ("custom_model", "stored-custom", "new-custom", model_field("custom_model"), {}),
+    ("custom_vision_model", "stored-c-vis", "new-c-vis", model_field("custom_vision_model"), {}),
     ("translate_hotkey", "ctrl+alt+1", "ctrl+alt+2", line("translate_hotkey_edit"), {}),
     ("quick_translate_hotkey", "ctrl+alt+3", "ctrl+alt+4", line("quick_translate_hotkey_edit"), {}),
     ("copy_translate_hotkey", "ctrl+alt+5", "ctrl+alt+6", line("copy_translate_hotkey_edit"), {}),
@@ -324,6 +332,7 @@ FORM = [
     ("openai_api_key", KEYS["openai"], OTHER_OPENAI_KEY, api_key("openai"), {}),
     ("google_api_key", KEYS["google"], "AIza" + "c" * 35, api_key("google"), {}),
     ("deepl_api_key", KEYS["deepl"], "87654321-4321-4321-4321-cba987654321", api_key("deepl"), {}),
+    ("custom_api_key", "stored-key", "new-key", api_key("custom"), {}),
     (
         "text_styles",
         [{"name": "Stored", "prompt": "Do it"}],
@@ -385,18 +394,20 @@ TYPED_MODELS = {
     "openai_vision_model": "typed-openai-vision",
     "google_model": "typed-google",
     "google_vision_model": "typed-google-vision",
+    "custom_model": "typed-custom",
+    "custom_vision_model": "typed-custom-vision",
 }
 
 
 def type_models_of_both_providers(dialog):
     """Type into the fields of each provider while it is the chosen one."""
-    for provider in ("openai", "google"):
+    for provider in ("openai", "google", "custom"):
         choose(dialog.api_provider_combo, provider)
         dialog.model_combos[provider].setEditText(TYPED_MODELS[f"{provider}_model"])
         dialog.vision_model_combos[provider].setEditText(TYPED_MODELS[f"{provider}_vision_model"])
 
 
-@pytest.mark.parametrize("other", ["openai", "google", "deepl"])
+@pytest.mark.parametrize("other", ["openai", "google", "deepl", "custom"])
 def test_typed_models_survive_looking_at_another_provider(open_dialog, other):
     dialog = open_dialog()
     type_models_of_both_providers(dialog)
@@ -488,6 +499,82 @@ def test_a_model_saved_empty_earlier_does_not_stop_another_change(open_dialog, m
     assert not dialog.isVisible()
     assert saved().api_timeout == 45
     messages["warning"].assert_not_called()
+
+
+def test_custom_provider_needs_a_valid_base_url_and_a_model(open_dialog, messages):
+    dialog = open_dialog(tab_title="API")
+    choose(dialog.api_provider_combo, "custom")
+    dialog.api_key_edits["custom"].setText("any-key")
+    dialog.custom_base_url_edit.setText("not-a-url")
+    dialog.model_combos["custom"].setEditText("my-model")
+
+    dialog.save_button.click()
+    assert dialog.isVisible()
+    messages["warning"].assert_called_with(dialog, "Validation Error", "The Base URL for Custom is not valid.")
+    messages["warning"].reset_mock()
+
+    dialog.custom_base_url_edit.setText("")
+    dialog.save_button.click()
+    assert messages["warning"].call_args.args[2] == "Enter a Base URL for Custom."
+    messages["warning"].reset_mock()
+
+    dialog.custom_base_url_edit.setText("https://api.example.test/v1")
+    dialog.model_combos["custom"].setEditText("")
+    dialog.save_button.click()
+    assert messages["warning"].call_args.args[2] == "Choose a model for Custom."
+
+    dialog.model_combos["custom"].setEditText("my-model")
+    dialog.save_button.click()
+    assert not dialog.isVisible()
+    settings = saved()
+    assert (settings.api_provider, settings.custom_base_url, settings.custom_model, settings.custom_api_key) == (
+        "custom", "https://api.example.test/v1", "my-model", "any-key"
+    )
+    assert settings.custom_vision_model == ""
+
+
+def test_custom_vision_model_can_be_left_empty(open_dialog, messages):
+    store(
+        api_provider="custom", custom_api_key="any-key", custom_base_url="https://api.example.test/v1",
+        custom_model="my-model", custom_vision_model="a-vision-model",
+    )
+    dialog = open_dialog(tab_title="API")
+    dialog.vision_model_combos["custom"].setEditText("")
+
+    dialog.save_button.click()
+
+    assert not dialog.isVisible()
+    assert saved().custom_vision_model == ""
+    messages["warning"].assert_not_called()
+
+
+def test_custom_fields_can_be_cleared_while_another_provider_is_saved(open_dialog, messages):
+    store(
+        api_provider="custom", custom_api_key="any-key", custom_model="my-model",
+        custom_base_url="https://api.example.test/v1",
+    )
+    store_keys("openai")
+    dialog = open_dialog(tab_title="API")
+    dialog.model_combos["custom"].setEditText("")
+    dialog.custom_base_url_edit.clear()
+    choose(dialog.api_provider_combo, "openai")
+
+    dialog.save_button.click()
+
+    assert not dialog.isVisible()
+    messages["warning"].assert_not_called()
+    assert (saved().api_provider, saved().custom_base_url, saved().custom_model) == ("openai", "", "")
+
+
+def test_invalid_base_url_is_explained_while_another_provider_is_saved(open_dialog, messages):
+    store_keys("openai")
+    dialog = open_dialog(tab_title="API")
+    dialog.custom_base_url_edit.setText("not-a-url")
+
+    dialog.save_button.click()
+
+    assert dialog.isVisible()
+    messages["warning"].assert_called_once_with(dialog, "Validation Error", "The Base URL for Custom is not valid.")
 
 
 def test_failed_save_keeps_the_dialog_open_with_its_edits(open_dialog, messages, mocker):
@@ -632,6 +719,8 @@ def test_a_model_list_fills_only_the_fields_of_its_provider(open_dialog, workers
         "openai_vision_model": ["gpt-a"],
         "google_model": ["gemini-a"],
         "google_vision_model": ["gemini-a"],
+        "custom_model": [],
+        "custom_vision_model": [],
     }
 
 
@@ -653,6 +742,78 @@ def test_unusable_key_is_explained_and_requests_nothing(open_dialog, workers, qt
     assert items(dialog.model_combos["openai"]) == []
     assert items(dialog.vision_model_combos["openai"]) == []
     assert len(workers.of(ModelListWorker)) == 1
+
+
+@pytest.mark.parametrize("base_url, expected", [
+    ("", "Enter a Base URL for Custom."),
+    ("not-a-url", "The Base URL for Custom is not valid."),
+])
+def test_custom_base_url_problems_are_explained_and_request_nothing(open_dialog, workers, base_url, expected):
+    store(api_provider="custom", custom_api_key="any-key", custom_model="my-model")
+    dialog = open_dialog(tab_title="API")
+
+    dialog.custom_base_url_edit.setText(base_url)
+    choose(dialog.api_provider_combo, "openai")
+    choose(dialog.api_provider_combo, "custom")
+
+    assert model_status(dialog) == expected
+    assert workers.of(ModelListWorker) == []
+
+
+def test_typing_a_base_url_requests_nothing_until_test_api_is_clicked(open_dialog, workers, qtbot):
+    store(
+        api_provider="custom", custom_api_key="saved-key", custom_model="my-model",
+        custom_base_url="https://openrouter.ai/api/v1",
+    )
+    dialog = open_dialog(tab_title="API")
+    requested = len(workers.of(ModelListWorker))
+
+    type_key(dialog, "custom", "typed-key")  # starts the pause timer of the key
+    dialog.custom_base_url_edit.clear()
+    QTest.keyClicks(dialog.custom_base_url_edit, "https://api.groq.co")  # a valid address, but not the final one
+    qtbot.wait(700)
+    QTest.keyClicks(dialog.custom_base_url_edit, "m/openai/v1")
+    qtbot.wait(700)
+
+    assert len(workers.of(ModelListWorker)) == requested
+    assert model_status(dialog) == "Press Test API to load the models"
+
+    dialog.test_api_button.click()
+
+    assert len(workers.of(ModelListWorker)) == requested + 1
+    worker = workers.of(ModelListWorker)[-1][0]
+    assert (worker.temp_api_key, worker.temp_base_url) == ("typed-key", "https://api.groq.com/openai/v1")
+
+
+def test_key_typed_just_before_the_base_url_requests_nothing(open_dialog, workers, qtbot):
+    store(
+        api_provider="custom", custom_api_key="saved-key", custom_model="my-model",
+        custom_base_url="https://openrouter.ai/api/v1",
+    )
+    dialog = open_dialog(tab_title="API")
+    requested = len(workers.of(ModelListWorker))
+
+    type_key(dialog, "custom", "typed-key")
+    dialog.custom_base_url_edit.end(False)
+    QTest.keyClicks(dialog.custom_base_url_edit, "/v2")
+    qtbot.wait(700)
+
+    assert len(workers.of(ModelListWorker)) == requested
+
+
+def test_list_of_the_previous_address_arriving_after_an_edit_is_ignored(open_dialog, workers):
+    store(
+        api_provider="custom", custom_api_key="any-key", custom_model="my-model",
+        custom_base_url="https://openrouter.ai/api/v1",
+    )
+    dialog = open_dialog(tab_title="API")
+    dialog.custom_base_url_edit.end(False)
+    QTest.keyClicks(dialog.custom_base_url_edit, "/v2")
+
+    workers.answer_models(["old-model"])  # the list that was asked for the address before the edit
+
+    assert items(dialog.model_combos["custom"]) == []
+    assert model_status(dialog) == "Press Test API to load the models"
 
 
 def test_empty_model_list_is_explained_until_a_list_arrives(open_dialog, workers, qtbot):
@@ -712,6 +873,54 @@ def test_api_test_uses_the_deepl_plan_of_the_form(open_dialog, workers):
     assert (worker.provider, worker.api_key, worker.deepl_plan) == ("deepl", KEYS["deepl"], "pro")
 
 
+def test_api_test_of_custom_provider_uses_the_typed_base_url_and_model(open_dialog, workers):
+    store(
+        api_provider="custom", custom_api_key="any-key", custom_model="my-model",
+        custom_base_url="https://saved.example.test/v1",
+    )
+    dialog = open_dialog(tab_title="API")
+    dialog.custom_base_url_edit.setText("https://typed.example.test/v1")
+
+    dialog.test_api_button.click()
+
+    worker = workers.of(ApiTestWorker)[0][0]
+    assert (worker.provider, worker.api_key, worker.base_url, worker.model) == (
+        "custom", "any-key", "https://typed.example.test/v1", "my-model"
+    )
+    # The key is the saved one, but the list must not come from the saved address
+    models = workers.of(ModelListWorker)[-1][0]
+    assert (models.temp_api_key, models.temp_base_url) == ("any-key", "https://typed.example.test/v1")
+
+
+@pytest.mark.parametrize("base_url, reason", [
+    ("", "Enter a Base URL for Custom."),
+    ("not-a-url", "The Base URL for Custom is not valid."),
+])
+def test_api_test_of_custom_provider_needs_a_valid_base_url(open_dialog, workers, messages, base_url, reason):
+    store(api_provider="custom", custom_api_key="any-key", custom_model="my-model")
+    dialog = open_dialog(tab_title="API")
+    dialog.custom_base_url_edit.setText(base_url)
+    requested = len(workers.of(ModelListWorker))
+
+    dialog.test_api_button.click()
+
+    assert workers.of(ApiTestWorker) == []
+    assert len(workers.of(ModelListWorker)) == requested
+    messages["warning"].assert_called_once_with(dialog, "Validation Error", reason)
+
+
+def test_api_test_of_custom_provider_needs_a_model_and_asks_for_the_list_at_the_click(open_dialog, workers, messages):
+    store(api_provider="custom", custom_api_key="any-key", custom_base_url="https://typed.example.test/v1")
+    dialog = open_dialog(tab_title="API")
+    requested = len(workers.of(ModelListWorker))
+
+    dialog.test_api_button.click()
+
+    assert workers.of(ApiTestWorker) == []
+    assert len(workers.of(ModelListWorker)) == requested + 1
+    messages["warning"].assert_called_once_with(dialog, "Validation Error", "Choose a model for Custom.")
+
+
 @pytest.mark.parametrize("provider, typed, reason", [
     ("openai", "", "Please enter an API key."),
     ("openai", KEYS["google"], "OpenAI API keys begin with 'sk-'."),
@@ -748,7 +957,7 @@ def test_api_test_button_is_disabled_while_testing(open_dialog, workers, message
         assert "quota exceeded" in messages[box].call_args.args[2]
 
 
-def test_provider_switched_during_the_api_test_gets_its_own_model_list(open_dialog, workers):
+def test_provider_switched_during_the_api_test_requests_no_list_at_its_end(open_dialog, workers):
     store_keys("openai", "google")
     dialog = open_dialog()
     dialog.test_api_button.click()
@@ -757,8 +966,7 @@ def test_provider_switched_during_the_api_test_gets_its_own_model_list(open_dial
 
     workers.of(ApiTestWorker)[0][1](True, "")
 
-    assert len(workers.of(ModelListWorker)) == requested + 1
-    assert workers.of(ModelListWorker)[-1][0].provider == "google"
+    assert len(workers.of(ModelListWorker)) == requested
 
 
 # --- Changes made elsewhere -----------------------------------------------------------

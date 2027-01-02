@@ -88,6 +88,8 @@ class ModelManager:
 
     def apply_filters(self, provider: APIProvider, model_ids: List[str]) -> List[str]:
         """The models that can be chosen in the settings, the newest ones first."""
+        if provider == APIProvider.CUSTOM:
+            return sorted(model_ids, key=str.lower)
         if provider == APIProvider.OPENAI:
             excluded_words = OPENAI_MODEL_EXCLUDE_DEFAULT
             candidates = filter_openai_model_selection(model_ids)
@@ -100,7 +102,9 @@ class ModelManager:
         models = [m for m in candidates if not any(word in m for word in excluded_words)]
         return self._newest_first(models, preferred)
 
-    def get_available_models(self, provider: APIProvider, temp_api_key: Optional[str] = None) -> List[str]:
+    def get_available_models(
+        self, provider: APIProvider, temp_api_key: Optional[str] = None, temp_base_url: Optional[str] = None
+    ) -> List[str]:
         """
         Get list of available models from API provider.
 
@@ -108,6 +112,7 @@ class ModelManager:
             provider: The API provider to query.
             temp_api_key: If provided, use this key for a one-off request
                           instead of the configured client.
+            temp_base_url: Base URL of the custom provider that goes together with temp_api_key.
 
         Returns:
             The models to choose from.
@@ -117,8 +122,8 @@ class ModelManager:
             The error of the provider's library if the request fails.
         """
         if temp_api_key:
-            logger.debug(f"Creating temporary client for {provider.value} using provided key.")
-            client = create_client(provider, temp_api_key, timeout=10)
+            logger.debug(f"Creating temporary client for {provider.value} using provided settings.")
+            client = create_client(provider, temp_api_key, timeout=10, base_url=temp_base_url)
         else:
             client = self._providers.get_client(provider)
             if client is None:

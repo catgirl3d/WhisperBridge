@@ -201,6 +201,24 @@ class TestGetAvailableModels:
 
         mock_provider_registry.get_client.assert_not_called()
 
+    def test_custom_provider_listing_uses_the_typed_base_url(self, model_manager, mocker):
+        client = mocker.Mock()
+        client.models.list.return_value.data = [mocker.Mock(id="anthropic/claude-sonnet"), mocker.Mock(id="gpt-4o-mini")]
+        factory = mocker.patch(
+            "whisperbridge.core.api_manager.providers.openai.OpenAI",
+            return_value=client,
+        )
+
+        models = model_manager.get_available_models(
+            APIProvider.CUSTOM,
+            temp_api_key="any-key",
+            temp_base_url="https://api.example.test/v1/chat/completions/",
+        )
+
+        assert models == ["anthropic/claude-sonnet", "gpt-4o-mini"]
+        assert factory.call_args.kwargs["base_url"] == "https://api.example.test/v1"
+        assert factory.call_args.kwargs["api_key"] == "any-key"
+
     def test_get_available_models_without_a_client(self, model_manager):
         """Without a client the cached list is not used either."""
         # Arrange
@@ -234,6 +252,14 @@ class TestApplyFilters:
         ]
 
         assert model_manager.apply_filters(APIProvider.OPENAI, sorted(expected)) == expected
+
+    def test_custom_provider_models_are_shown_as_the_service_names_them(self, model_manager):
+        """A custom endpoint serves any models, so none are filtered out."""
+        models = ["openai/gpt-4o-mini", "anthropic/claude-sonnet", "llama-3.3-70b-instruct"]
+
+        assert model_manager.apply_filters(APIProvider.CUSTOM, models) == [
+            "anthropic/claude-sonnet", "llama-3.3-70b-instruct", "openai/gpt-4o-mini",
+        ]
 
     def test_only_google_models_for_text_are_offered(self, model_manager):
         """With the real exclusions: no other families, no models for pictures, video, speech, robots or decisions."""

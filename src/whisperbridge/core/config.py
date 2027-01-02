@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
+from urllib.parse import urlparse
 
 from loguru import logger
 from pydantic import Field, field_validator
@@ -26,6 +27,26 @@ TRANSLATOR_FONT_SIZE_MAX = 32
 API_TIMEOUT_DEFAULT = 30
 API_TIMEOUT_MIN = 1
 API_TIMEOUT_MAX = 60
+
+
+def normalize_base_url(url: str) -> str:
+    """Base URL of an OpenAI-compatible API, even when the user pasted the full /chat/completions endpoint."""
+    url = url.strip().rstrip("/")
+    suffix = "/chat/completions"
+    if url.endswith(suffix):
+        url = url[: -len(suffix)].rstrip("/")
+    return url
+
+
+def is_valid_base_url(url: str) -> bool:
+    """An http(s) URL with a host, a correct port and no spaces."""
+    url = normalize_base_url(url)
+    try:
+        parsed = urlparse(url)
+        parsed.port  # raises ValueError if it is not a number
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.hostname) and not any(char.isspace() for char in url)
 
 
 def normalize_translator_font_size(value: Any) -> int:
@@ -131,8 +152,12 @@ class Settings(BaseSettings):
     deepl_api_key: Optional[str] = Field(
         default=None, description="DeepL API key (stored securely)"
     )
+    custom_api_key: Optional[str] = Field(
+        default=None, description="API key of a custom OpenAI-compatible provider (stored securely)"
+    )
     deepl_plan: str = Field(default="free", description="DeepL plan type ('free' or 'pro')")
     api_provider: str = Field(default="openai", description="API provider")
+    custom_base_url: str = Field(default="", description="Base URL of a custom OpenAI-compatible API")
     openai_model: str = Field(
         default=OPENAI_MODEL_POLICY.default_model,
         description="Default OpenAI model",
@@ -145,6 +170,10 @@ class Settings(BaseSettings):
     google_reasoning_effort: GoogleReasoningEffort = Field(
         default="low",
         description="Google reasoning effort; not_set omits the parameter from the request",
+    )
+    custom_model: str = Field(default="", description="Model of a custom OpenAI-compatible provider")
+    custom_vision_model: str = Field(
+        default="", description="Vision model of a custom OpenAI-compatible provider for OCR"
     )
     api_timeout: int = Field(default=API_TIMEOUT_DEFAULT, description="API request timeout in seconds")
     # Overlay UI-specific language selections (do not affect core behavior)
@@ -289,6 +318,15 @@ class Settings(BaseSettings):
         )
         return default_provider
 
+    @field_validator("custom_base_url")
+    @classmethod
+    def validate_custom_base_url(cls, v: str) -> str:
+        """Allow empty; reject a Base URL that is not an http(s) URL with a host."""
+        url = v.strip()
+        if url and not is_valid_base_url(url):
+            raise ValueError("custom_base_url must start with http:// or https://")
+        return url
+
     @field_validator("clipboard_poll_timeout_ms")
     @classmethod
     def validate_clipboard_timeout(cls, v: int) -> int:
@@ -327,7 +365,7 @@ class Settings(BaseSettings):
 
 def is_llm_provider(provider: str) -> bool:
     """Return True if provider is LLM-based (supports system prompts, stylist, model selection)."""
-    return (provider or "").strip().lower() in ("openai", "google")
+    return (provider or "").strip().lower() in ("openai", "google", "custom")
 
 
 def get_config_path() -> Path:

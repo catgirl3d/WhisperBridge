@@ -91,3 +91,34 @@ def test_translator_font_size_is_normalized_by_settings_model():
     assert Settings(translator_font_size=3).translator_font_size == 8
     assert Settings(translator_font_size=99).translator_font_size == 32
     assert Settings(translator_font_size=True).translator_font_size == 9
+
+
+def test_custom_provider_settings_are_accepted():
+    from whisperbridge.core.config import is_llm_provider
+
+    settings = Settings(
+        api_provider="custom",
+        custom_base_url=" https://openrouter.ai/api/v1 ",
+        custom_model="anthropic/claude-sonnet",
+    )
+
+    assert settings.api_provider == "custom"
+    assert settings.custom_base_url == "https://openrouter.ai/api/v1"
+    assert settings.custom_model == "anthropic/claude-sonnet"
+    assert settings.custom_vision_model == ""
+    assert is_llm_provider("custom")
+
+
+def test_custom_base_url_is_validated_and_full_endpoint_is_accepted():
+    for url in (
+        "", "https://api.example.test/v1", "http://localhost:11434/v1", "http://[::1]:11434/v1",
+        "https://api.example.test/v1/chat/completions",
+    ):
+        Settings(custom_base_url=url)
+
+    for url in (
+        "api.example.test/v1", "ftp://api.example.test/v1", "https://", "not a url", "https://api.example.test/v1 extra",
+        "http://[", "http://host:abc/v1",
+    ):
+        with pytest.raises(ValueError):
+            Settings(custom_base_url=url)

@@ -3,6 +3,8 @@ Minimal tests for worker classes.
 Run with: python -m pytest test_workers.py
 """
 
+import json
+
 import httpx
 import pytest
 from unittest.mock import Mock
@@ -31,6 +33,7 @@ class TestWorkers:
         mock_api.get_available_models_sync.assert_called_once_with(
             provider=APIProvider.OPENAI,
             temp_api_key="sk-typed",
+            temp_base_url=None,
         )
 
     def test_model_list_worker_explains_a_failed_request(self, qapp, mocker):
@@ -80,6 +83,61 @@ class TestWorkers:
             provider=APIProvider.OPENAI, temp_api_key='sk-test'
         )
         mock_api.initialize.assert_not_called()
+
+    def test_custom_model_list_worker_passes_the_base_url(self, qapp, mocker):
+        mock_api = mocker.patch("whisperbridge.ui_qt.workers.get_api_manager").return_value
+        mock_api.get_available_models_sync.return_value = ["some-model"]
+
+        worker = ModelListWorker("custom", "typed-key", 7, "https://api.example.test/v1")
+        results = []
+        worker.finished.connect(lambda *args: results.append(list(args)))
+        worker.run()
+
+        assert results == [[["some-model"], "", 7]]
+        mock_api.get_available_models_sync.assert_called_once_with(
+            provider=APIProvider.CUSTOM,
+            temp_api_key="typed-key",
+            temp_base_url="https://api.example.test/v1",
+        )
+
+    def test_custom_api_test_worker_sends_a_request_to_the_typed_address(self, qapp, provider):
+        worker = ApiTestWorker("custom", "typed-key", "free", "https://custom.example.test/v1", "my-model")
+        results = []
+        worker.finished.connect(lambda *args: results.append(list(args)))
+
+        worker.run()
+
+        assert results == [[True, ""]]
+        [request] = provider.requests
+        assert request.url == "https://custom.example.test/v1/chat/completions"
+        assert json.loads(request.body)["model"] == "my-model"
+
+    def test_custom_api_test_worker_reports_a_rejected_key(self, qapp, provider):
+        provider.status = 401
+        worker = ApiTestWorker("custom", "typed-key", "free", "https://custom.example.test/v1", "my-model")
+        results = []
+        worker.finished.connect(lambda *args: results.append(list(args)))
+
+        worker.run()
+
+        assert results == [[False, "rejected"]]
+
+    def test_custom_api_test_worker_explains_a_web_page_as_no_answer(self, qapp, provider, monkeypatch):
+        # A Base URL that leads to a web page: the library gives the page back as plain text
+        monkeypatch.setattr(
+            httpx.HTTPTransport,
+            "handle_request",
+            lambda _transport, request: httpx.Response(
+                200, text="<html>Welcome</html>", headers={"content-type": "text/html"}, request=request
+            ),
+        )
+        worker = ApiTestWorker("custom", "typed-key", "free", "https://custom.example.test/v1", "my-model")
+        results = []
+        worker.finished.connect(lambda *args: results.append(list(args)))
+
+        worker.run()
+
+        assert results == [[False, "No answer from the model. Check the Base URL and the model."]]
 
     def test_api_test_worker_uses_the_given_deepl_plan(self, qapp, mocker):
         """The plan chosen in the form is tested, not the saved one ('free' by default)."""

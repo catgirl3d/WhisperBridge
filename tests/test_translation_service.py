@@ -4,7 +4,7 @@ Everything is real except the HTTP transport.
 """
 
 import json
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -101,6 +101,54 @@ def test_google_gets_the_model_from_the_settings(provider):
 
     assert (response.translated_text, response.error) == ("giraffe text", None)
     assert "/models/gemini-own-model:generateContent" in provider.requests[0].url
+
+
+def test_custom_provider_sends_to_its_base_url_with_its_model_and_no_reasoning_effort(provider):
+    config_service.update_settings({
+        "api_provider": "custom",
+        "custom_api_key": "any-key",
+        "custom_base_url": "https://custom.example.test/v1/chat/completions/",
+        "custom_model": "my-translation-model",
+        "openai_reasoning_effort": "high",
+    })
+
+    response = translate(ENGLISH)
+
+    assert (response.translated_text, response.error) == ("giraffe text", None)
+    assert provider.requests[0].url == "https://custom.example.test/v1/chat/completions"
+    body = json.loads(provider.requests[0].body)
+    assert body["model"] == "my-translation-model"
+    assert "reasoning_effort" not in body
+
+
+def test_custom_provider_without_a_model_is_explained(provider):
+    config_service.update_settings({
+        "api_provider": "custom",
+        "custom_api_key": "any-key",
+        "custom_base_url": "https://custom.example.test/v1",
+        "custom_model": "",
+    })
+
+    response = translate(ENGLISH)
+
+    assert response.error.message == "No translation model is selected. Choose one in the settings."
+    assert provider.requests == []
+
+
+def test_custom_provider_goes_to_a_changed_base_url(provider):
+    config_service.update_settings({
+        "api_provider": "custom",
+        "custom_api_key": "any-key",
+        "custom_base_url": "https://first.example.test/v1",
+        "custom_model": "my-translation-model",
+    })
+    translate(ENGLISH)
+
+    config_service.update_settings({"custom_base_url": "https://second.example.test/v1"})
+    translate(ENGLISH)
+
+    first, second = (urlparse(request.url).hostname for request in provider.requests)
+    assert (first, second) == ("first.example.test", "second.example.test")
 
 
 @pytest.mark.parametrize("name", ["openai", "google"])
