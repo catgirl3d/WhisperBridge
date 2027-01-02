@@ -151,6 +151,36 @@ def test_custom_provider_goes_to_a_changed_base_url(provider):
     assert (first, second) == ("first.example.test", "second.example.test")
 
 
+def test_retry_keeps_the_address_of_the_first_attempt(provider, mocker):
+    config_service.update_settings({
+        "api_provider": "custom",
+        "custom_api_key": "any-key",
+        "custom_base_url": "https://first.example.test/v1",
+        "custom_model": "my-translation-model",
+    })
+    answer = httpx.HTTPTransport.handle_request  # the fake network of the fixture
+    answered = []
+
+    def fail_once_and_change_the_address(transport, request):
+        if answered:
+            return answer(transport, request)
+        provider.status = 500
+        answered.append(answer(transport, request))
+        config_service.update_settings({"custom_base_url": "https://second.example.test/v1"})
+        provider.status = 200
+        return answered[0]
+
+    mocker.patch.object(httpx.HTTPTransport, "handle_request", fail_once_and_change_the_address)
+    mocker.patch("tenacity.nap.time.sleep")
+
+    response = translate(ENGLISH)
+    translate(ENGLISH)
+
+    assert (response.translated_text, response.error) == ("giraffe text", None)
+    hosts = [urlparse(request.url).hostname for request in provider.requests]
+    assert hosts == ["first.example.test", "first.example.test", "second.example.test"]
+
+
 @pytest.mark.parametrize("name", ["openai", "google"])
 def test_length_of_the_answer_is_left_to_the_model(provider, name):
     """A limit counts the reasoning too: with ours, answers of new models came back cut."""

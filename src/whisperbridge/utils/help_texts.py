@@ -15,7 +15,7 @@ HELP_TEXTS = {
     },
     "api.base_url": {
         "tooltip": "Base URL of the OpenAI-compatible API, e.g. https://openrouter.ai/api/v1.",
-        "detailed": "<b>Base URL</b><br>The address the requests are sent to. The app adds <b>/chat/completions</b> and <b>/models</b> to it. A full endpoint ending with <b>/chat/completions</b> is accepted too. After you change the address, the <b>Test API</b> button loads its models."
+        "detailed": "<b>Base URL</b><br>The address the requests are sent to. The app adds <b>/chat/completions</b> and <b>/models</b> to it. A full endpoint ending with <b>/chat/completions</b> is accepted too. The address must not contain a login, <b>?</b> or <b>#</b>. After you change the address, the <b>Test API</b> button loads its models."
     },
     "api.key": {
         "tooltip": "Enter your API key for the selected provider.",

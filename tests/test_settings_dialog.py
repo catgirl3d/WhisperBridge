@@ -801,7 +801,7 @@ def test_key_typed_just_before_the_base_url_requests_nothing(open_dialog, worker
     assert len(workers.of(ModelListWorker)) == requested
 
 
-def test_list_of_the_previous_address_arriving_after_an_edit_is_ignored(open_dialog, workers):
+def test_list_of_the_previous_address_arriving_after_the_pause_is_ignored(open_dialog, workers, qtbot):
     store(
         api_provider="custom", custom_api_key="any-key", custom_model="my-model",
         custom_base_url="https://openrouter.ai/api/v1",
@@ -809,11 +809,85 @@ def test_list_of_the_previous_address_arriving_after_an_edit_is_ignored(open_dia
     dialog = open_dialog(tab_title="API")
     dialog.custom_base_url_edit.end(False)
     QTest.keyClicks(dialog.custom_base_url_edit, "/v2")
+    qtbot.wait(700)  # the pause: the list of the address before the edit is no longer wanted
 
     workers.answer_models(["old-model"])  # the list that was asked for the address before the edit
 
     assert items(dialog.model_combos["custom"]) == []
     assert model_status(dialog) == "Press Test API to load the models"
+
+
+def test_new_base_url_gets_no_request_when_the_provider_is_switched_and_back(open_dialog, workers):
+    store_keys("google")
+    store(
+        api_provider="custom", custom_api_key="saved-key", custom_model="my-model",
+        custom_base_url="https://openrouter.ai/api/v1",
+    )
+    dialog = open_dialog(tab_title="API")
+    requested = len(workers.of(ModelListWorker))
+
+    dialog.custom_base_url_edit.clear()
+    QTest.keyClicks(dialog.custom_base_url_edit, "https://api.groq.co")  # a valid address, but not the final one
+    choose(dialog.api_provider_combo, "google")
+    choose(dialog.api_provider_combo, "custom")
+
+    assert [worker.provider for worker, _ in workers.of(ModelListWorker)[requested:]] == ["google"]
+    assert model_status(dialog) == "Press Test API to load the models"
+
+
+def test_new_base_url_gets_no_request_when_the_key_is_typed_and_paused(open_dialog, workers, qtbot):
+    store(
+        api_provider="custom", custom_api_key="saved-key", custom_model="my-model",
+        custom_base_url="https://openrouter.ai/api/v1",
+    )
+    dialog = open_dialog(tab_title="API")
+    requested = len(workers.of(ModelListWorker))
+
+    dialog.custom_base_url_edit.clear()
+    QTest.keyClicks(dialog.custom_base_url_edit, "https://api.groq.co")
+    type_key(dialog, "custom", "typed-key")
+    qtbot.wait(700)
+
+    assert workers.of(ModelListWorker)[requested:] == []
+    assert model_status(dialog) == "Press Test API to load the models"
+
+
+def test_test_api_soon_after_typing_the_base_url_loads_one_list_and_keeps_it(open_dialog, workers, qtbot):
+    store(
+        api_provider="custom", custom_api_key="any-key", custom_model="my-model",
+        custom_base_url="https://openrouter.ai/api/v1",
+    )
+    dialog = open_dialog(tab_title="API")
+    requested = len(workers.of(ModelListWorker))
+
+    dialog.custom_base_url_edit.clear()
+    QTest.keyClicks(dialog.custom_base_url_edit, "https://api.groq.com/openai/v1")
+    dialog.test_api_button.click()
+    qtbot.wait(700)  # longer than the pause: the waiting timer must not ask for the list again
+
+    assert len(workers.of(ModelListWorker)) == requested + 1
+    workers.answer_models(["llama-a"])
+    assert items(dialog.model_combos["custom"]) == ["llama-a"]
+
+
+def test_saved_base_url_typed_again_loads_the_list_through_the_saved_client(open_dialog, workers, qtbot):
+    store(
+        api_provider="custom", custom_api_key="saved-key", custom_model="my-model",
+        custom_base_url="https://openrouter.ai/api/v1",
+    )
+    dialog = open_dialog(tab_title="API")
+    dialog.custom_base_url_edit.clear()
+    QTest.keyClicks(dialog.custom_base_url_edit, "https://api.groq.com/openai/v1")
+    qtbot.wait(700)
+    assert model_status(dialog) == "Press Test API to load the models"
+    requested = len(workers.of(ModelListWorker))
+
+    dialog.custom_base_url_edit.clear()
+    QTest.keyClicks(dialog.custom_base_url_edit, "https://openrouter.ai/api/v1")
+    qtbot.waitUntil(lambda: len(workers.of(ModelListWorker)) == requested + 1, timeout=3000)
+
+    worker = workers.of(ModelListWorker)[-1][0]
+    assert (worker.temp_api_key, worker.temp_base_url) == (None, None)
 
 
 def test_empty_model_list_is_explained_until_a_list_arrives(open_dialog, workers, qtbot):
@@ -918,7 +992,9 @@ def test_api_test_of_custom_provider_needs_a_model_and_asks_for_the_list_at_the_
 
     assert workers.of(ApiTestWorker) == []
     assert len(workers.of(ModelListWorker)) == requested + 1
-    messages["warning"].assert_called_once_with(dialog, "Validation Error", "Choose a model for Custom.")
+    messages["warning"].assert_called_once_with(
+        dialog, "Validation Error", "Choose or type a model for Custom, then click Test API again."
+    )
 
 
 @pytest.mark.parametrize("provider, typed, reason", [

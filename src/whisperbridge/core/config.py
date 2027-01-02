@@ -39,14 +39,19 @@ def normalize_base_url(url: str) -> str:
 
 
 def is_valid_base_url(url: str) -> bool:
-    """An http(s) URL with a host, a correct port and no spaces."""
+    """An http(s) URL with a host and a correct port, without spaces, a login, a query or a fragment."""
     url = normalize_base_url(url)
     try:
         parsed = urlparse(url)
         parsed.port  # raises ValueError if it is not a number
     except ValueError:
         return False
-    return parsed.scheme in ("http", "https") and bool(parsed.hostname) and not any(char.isspace() for char in url)
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(parsed.hostname)
+        and "@" not in parsed.netloc
+        and not any(char.isspace() or char in "?#" for char in url)
+    )
 
 
 def normalize_translator_font_size(value: Any) -> int:
@@ -324,7 +329,7 @@ class Settings(BaseSettings):
         """Allow empty; reject a Base URL that is not an http(s) URL with a host."""
         url = v.strip()
         if url and not is_valid_base_url(url):
-            raise ValueError("custom_base_url must start with http:// or https://")
+            raise ValueError("custom_base_url is not a valid http(s) URL")
         return url
 
     @field_validator("clipboard_poll_timeout_ms")

@@ -89,12 +89,6 @@ class APIManager:
             raise ValueError(missing_message)
         return model
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(),  # 1 s, then 2 s: the user is waiting
-        retry=retry_if_exception(is_retryable),
-        reraise=True,
-    )
     def make_request_sync(self, provider: APIProvider, **kwargs) -> Any:
         """
         Make API request with retry logic.
@@ -110,10 +104,21 @@ class APIManager:
             ValueError: If provider is not configured.
             Exception: The provider's error, after the retries for the temporary ones.
         """
+        # Taken once: if the settings change between the attempts, the text must not go to another server
         client = self._providers.get_client(provider)
         if not client:
             raise ValueError(f"Provider {provider.value} not configured. Please set up your API key in settings.")
+        return self._send_with_retries(client, provider, **kwargs)
 
+    @staticmethod
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(),  # 1 s, then 2 s: the user is waiting
+        retry=retry_if_exception(is_retryable),
+        reraise=True,
+    )
+    def _send_with_retries(client: Any, provider: APIProvider, **kwargs) -> Any:
+        """Send the request with this client, repeating it on temporary errors."""
         try:
             start_time = time.time()
             response = client.chat.completions.create(**kwargs)
