@@ -225,6 +225,40 @@ def test_opened_overlay_demands_a_base_url_of_the_custom_provider(overlay):
     assert overlay.view.translate_btn.property("logically_disabled") is False
 
 
+@pytest.mark.parametrize(
+    ("provider", "key", "label"),
+    [
+        ("openai", "sk-" + "a" * 48, "OpenAI"),
+        ("google", "AQ." + "a" * 50, "Google"),
+        ("custom", "any-key", "Custom"),
+    ],
+)
+def test_llm_provider_without_a_model_is_not_ready(overlay, provider, key, label):
+    config_service.update_settings({
+        "api_provider": provider, f"{provider}_api_key": key, f"{provider}_model": "",
+        "custom_base_url": "https://api.example.test/v1",
+    })
+
+    overlay.show_overlay()
+
+    assert overlay.view.status_label.text() == f"{label} model is not selected"
+    assert overlay.view.translate_btn.property("logically_disabled") is True
+
+    config_service.update_settings({f"{provider}_model": "my-model"})
+    assert overlay.view.status_label.text() == ""
+    assert overlay.view.translate_btn.property("logically_disabled") is False
+
+
+def test_status_of_another_origin_is_kept_while_the_api_is_ready(overlay):
+    config_service.update_settings({"api_provider": "openai", "openai_api_key": "sk-" + "a" * 48})
+    overlay.show_overlay()
+    overlay.view.set_status("The API key was rejected by the server", "error")
+
+    config_service.update_settings({"openai_api_key": "sk-" + "b" * 48})
+
+    assert overlay.view.status_label.text() == "The API key was rejected by the server"
+
+
 def test_window_and_its_minibar_are_never_visible_together(overlay):
     overlay.show_overlay()
     overlay.collapse_to_minibar()

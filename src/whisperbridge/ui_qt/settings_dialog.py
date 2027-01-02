@@ -99,7 +99,7 @@ class SettingsDialog(QDialog, SettingsObserver):
         # Number of the latest model list request, answers to earlier ones are ignored
         self._model_list_request = 0
 
-        # Loads the model list once the user pauses typing an API key
+        # Loads the model list once the user pauses typing an API key or a Base URL
         self.api_key_debounce_timer = QTimer(self)
         self.api_key_debounce_timer.setSingleShot(True)
         self.api_key_debounce_timer.setInterval(500)
@@ -177,7 +177,7 @@ class SettingsDialog(QDialog, SettingsObserver):
         provider_layout.addRow(_hint_label(QLabel("Provider:"), "api.provider"), self.api_provider_combo)
 
         self.custom_base_url_edit = QLineEdit(placeholderText="e.g., https://openrouter.ai/api/v1")
-        self.custom_base_url_edit.textEdited.connect(self._on_base_url_edited)
+        self.custom_base_url_edit.textEdited.connect(self.api_key_debounce_timer.start)
         provider_layout.addRow(_hint_label(QLabel("Base URL:"), "api.base_url"), self.custom_base_url_edit)
 
         # One key field per provider, only the current one is shown
@@ -526,19 +526,18 @@ class SettingsDialog(QDialog, SettingsObserver):
             return "The Base URL for Custom is not valid."
         return ""
 
-    def _on_base_url_edited(self):
-        """Request nothing while the address is being typed: the key must not go to a half-typed one."""
-        self.api_key_debounce_timer.stop()
-        self._model_list_request += 1  # the list of the previous address may still arrive
-        self._show_model_list([], "Press Test API to load the models")
+    def _load_models(self, send_key_to_new_address: bool = False):
+        """Request the model list for the provider and API key shown in the form.
 
-    def _load_models(self):
-        """Request the model list for the provider and API key shown in the form."""
+        An unsaved Base URL may be half-typed, so it gets the key only after a click on Test API.
+        """
+        self.api_key_debounce_timer.stop()  # this request replaces the one that was waiting
         self._model_list_request += 1
         provider = self._provider()
         api_key = self.api_key_edits[provider].text().strip()
         base_url = self.custom_base_url_edit.text().strip() if provider == APIProvider.CUSTOM.value else None
         problem = self._base_url_problem() if base_url is not None else ""
+        address_changed = base_url is not None and base_url != config_service.get_setting("custom_base_url")
         if not is_llm_provider(provider):
             self._model_form.setRowVisible(self.model_status_label, False)
         elif not api_key:
@@ -547,11 +546,11 @@ class SettingsDialog(QDialog, SettingsObserver):
             self._show_model_list([], problem)
         elif not APIProvider(provider).accepts_key(api_key):
             self._show_model_list([], "Invalid API key format")
+        elif address_changed and not send_key_to_new_address:
+            self._show_model_list([], "Press Test API to load the models")
         else:
             self._show_model_list([], "Loading models...")
-            changed = api_key != config_service.get_setting(f"{provider}_api_key") or (
-                provider == APIProvider.CUSTOM.value and base_url != config_service.get_setting("custom_base_url")
-            )
+            changed = api_key != config_service.get_setting(f"{provider}_api_key") or address_changed
             worker = ModelListWorker(
                 provider, api_key if changed else None, self._model_list_request, base_url if changed else None
             )
@@ -659,11 +658,12 @@ class SettingsDialog(QDialog, SettingsObserver):
             )
             return
 
-        # The click is the permission to send the key to the typed address, so the list is loaded with it
-        self._load_models()
+        # The click is the permission to send the key to the typed address. The list is requested before the
+        # model check on purpose: with a new address only this button loads it, and without it there is no model to choose.
+        self._load_models(send_key_to_new_address=True)
         model = self.model_combos["custom"].currentText().strip() if is_custom else ""
         if is_custom and not model:
-            QMessageBox.warning(self, "Validation Error", "Choose a model for Custom.")
+            QMessageBox.warning(self, "Validation Error", "Choose or type a model for Custom, then click Test API again.")
             return
         base_url = self.custom_base_url_edit.text().strip() if is_custom else ""
 

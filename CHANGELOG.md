@@ -5,6 +5,7 @@ What users notice, newest version first. The section of a version becomes the de
 ## v1.2.10 (unreleased)
 
 - Added a Custom provider: any service with an OpenAI-compatible API (OpenRouter, a local server, a proxy) can now be used by entering its Base URL, API key and models in the settings.
+- The translator window says right away that no model is selected. It used to fail only after a click on Translate.
 - The app is ready about two seconds sooner after the start: it connects only to the provider you use, and does it in the background.
 - Saving the API settings no longer freezes the window for a second or two.
 - "Auto-translate EN ↔ RU" chooses the right direction for short and mixed texts. Some Russian phrases used to be taken for Ukrainian, and an English text with a Chinese character for Chinese.

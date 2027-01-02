@@ -112,13 +112,14 @@ def test_custom_provider_settings_are_accepted():
 def test_custom_base_url_is_validated_and_full_endpoint_is_accepted():
     for url in (
         "", "https://api.example.test/v1", "http://localhost:11434/v1", "http://[::1]:11434/v1",
-        "https://api.example.test/v1/chat/completions",
+        "https://api.example.test/v1/chat/completions", "http://192.168.1.5:1234/v1",
     ):
         Settings(custom_base_url=url)
 
     for url in (
         "api.example.test/v1", "ftp://api.example.test/v1", "https://", "not a url", "https://api.example.test/v1 extra",
-        "http://[", "http://host:abc/v1",
+        "http://[", "http://host:abc/v1", "https://user:pass@host.test/v1", "https://host.test/v1?x=1",
+        "https://host.test/v1#frag",
     ):
         with pytest.raises(ValueError):
             Settings(custom_base_url=url)

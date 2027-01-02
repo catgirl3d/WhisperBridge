@@ -19,16 +19,16 @@ from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton, QTextEdit
 from ..core.api_manager.errors import APIError, APIErrorType
 from ..core.config import is_llm_provider
 from ..core.provider_catalog import APIProvider
-from ..services.config_service import SettingsObserver, config_service
+from ..services.config_service import API_KEY_FIELDS, SettingsObserver, config_service
 from ..utils.language_utils import get_supported_languages
 from .styled_overlay_base import StyledOverlayWindow
 from .translator_settings_dialog import TranslatorSettingsDialog
 from .translator_view import TranslatorView
 from .workers import StyleWorker, TranslationWorker
 
-API_STATE_SETTINGS = (
-    "api_provider", "openai_api_key", "google_api_key", "deepl_api_key", "custom_api_key", "custom_base_url",
-)
+API_STATE_SETTINGS = {
+    "api_provider", "custom_base_url", *API_KEY_FIELDS, "openai_model", "google_model", "custom_model",
+}
 
 EMPTY_RESPONSE_STATUS = "Model returned empty response"
 
@@ -50,6 +50,7 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self._translator_settings_dialog = None
         self._translation_start_time = None
         self._worker = None  # of the running request
+        self._api_problem = ""  # the API message that _update_api_state_and_ui shows in the status
 
         # Loading animation: rotating icon in the compact view, dots after the text in the full one
         self._loading_timer = QTimer(self)
@@ -121,7 +122,7 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
         self.view.set_language_controls_visible(not config_service.get_settings().auto_swap_en_ru)
 
     def _is_api_ready(self) -> tuple[bool, str]:
-        """Check the key of the current provider; return (ready, message for the user)."""
+        """Check the key, the Base URL and the model of the current provider; return (ready, message for the user)."""
         settings = config_service.get_settings()
         provider = APIProvider(settings.api_provider)
         key = getattr(settings, f"{provider.value}_api_key")
@@ -129,24 +130,27 @@ class OverlayWindow(StyledOverlayWindow, SettingsObserver):
             return False, f"{provider.label} API key is not configured"
         if not provider.accepts_key(key):
             return False, f"{provider.label} API key format is invalid"
-        if provider == APIProvider.CUSTOM and not (settings.custom_base_url or "").strip():
+        if provider == APIProvider.CUSTOM and not settings.custom_base_url:
             return False, f"{provider.label} Base URL is not configured"
+        if is_llm_provider(provider.value) and not getattr(settings, f"{provider.value}_model"):
+            return False, f"{provider.label} model is not selected"
         return True, ""
 
     def _update_api_state_and_ui(self) -> None:
-        """Bring the translate button, status, provider badge and modes in line with the provider and its key."""
+        """Bring the translate button, status, provider badge and modes in line with the provider and its settings."""
         settings = config_service.get_settings()
         provider = APIProvider(settings.api_provider)
         ready, message = self._is_api_ready()
 
         if ready:
             self.view.restore_translate(settings.compact_view)
-            status = self.view.status_label.text()
-            if "API key" in status or "Base URL" in status:
+            # Only the message shown last time is cleared; a status of another origin stays
+            if self._api_problem and self.view.status_label.text() == self._api_problem:
                 self.view.set_status("", "default")
         else:
             self.view.set_translate_disabled(message, settings.compact_view)
             self.view.set_status(message, "error")
+        self._api_problem = message
 
         self.view.set_provider_badge(provider.label, provider.value)
         self.view.set_style_mode_available(is_llm_provider(provider.value))
